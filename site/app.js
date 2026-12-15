@@ -205,16 +205,18 @@ function judgmentsToday(ups) {
 }
 function cutList(cut) {
   if (!cut || !cut.length) return null;
-  const scored = cut[0].total !== undefined;  // 新版：评过分但没入选；旧版：脚本粗分最高的候选
+  const scored = cut.some(c => c.total !== undefined);  // 新版：评过分但没入选；旧版：脚本粗分最高的候选
+  const nUnscored = cut.filter(c => c.unscored).length;
   return el("details", { class: "drawer cut" },
     el("summary", {}, el("span", { class: "name", text: "没选上的" }),
       el("span", { class: "note", text: scored
-        ? `评过分但没入选的 ${cut.length} 个事件，按总分（满分 5）排，抽查有没有漏掉大事`
+        ? `评过分但没入选的 ${cut.length - nUnscored} 个事件按总分（满分 5）排，最后 ${nUnscored} 条是连打分都没进的候选；抽查有没有漏掉大事`
         : `粗分最高的 ${cut.length} 条，抽查有没有漏掉大事` })),
     el("ul", { class: "sources" }, cut.map(c => {
       const u = safeUrl(c.url);
       const t = u ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, c.title) : c.title;
-      if (scored) return el("li", {}, t, ` · ${c.bucket_name} · 总分 ${c.total.toFixed(2)} · ${c.why_not}`);
+      if (c.total !== undefined) return el("li", {}, t, ` · ${c.bucket_name} · 总分 ${c.total.toFixed(2)} · ${c.why_not}`);
+      if (c.unscored) return el("li", {}, t, ` · ${c.source} · 没进打分清单`);
       return el("li", {}, t, ` · ${c.source}`, c.cluster_size > 1 ? ` · ${c.cluster_size} 家报道` : null);
     })));
 }

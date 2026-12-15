@@ -21,7 +21,8 @@ from common import (  # noqa: E402
 )
 
 DEEP_HEADINGS = ("来龙去脉", "各方观点", "会影响什么")
-CUT_LIST = 15  # 落选清单留几条
+CUT_LIST = 15  # 落选清单留几条（评过分的事件）
+UNSCORED_LIST = 5  # 再加几条没进打分清单的候选
 ROLE_NAME = {"headline": "要闻", "wildcard": "破圈", "regular": "快讯"}
 _PUNCT = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "—": "-", "–": "-", "…": " ", " ": " "})
 
@@ -231,6 +232,11 @@ def main():
                     "source": c.get("source"), "n_sources": len(ev["ids"])})
         if len(cut) >= CUT_LIST:
             break
+    # 再补几条连打分清单都没进的候选（按预筛粗分），防止模型在打分前就漏掉大事
+    scored_ids = {cid for e in events.values() for cid in e["ids"]}
+    rest = sorted((c for c in cand["items"] if c["id"] not in scored_ids), key=lambda c: -(c.get("score") or 0))
+    cut += [{"title": c["title"], "source": c["source"], "url": c["link"], "unscored": True,
+             "score": c.get("score"), "bucket_hint": c.get("bucket_hint")} for c in rest[:UNSCORED_LIST]]
     # 预筛命中率：选用的候选里，有多少在粗分前 focus_max 条
     used = {cid for x in heads + ai + world for cid in events[x["event"]]["ids"]}
     used |= {cid for r in draft.get("deep_reads") or [] for cid in r.get("ids") or []}
