@@ -31,9 +31,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    BUCKETS, CANDIDATES, DATA, SEEN, SNAPSHOTS, SOURCE_STATUS, SOURCES, X_WATCHLIST,
+    BUCKETS, CANDIDATES, DATA, SEEN, SNAPSHOTS, SOURCE_STATUS, SOURCES, WEIGHTS, X_WATCHLIST,
     load_json, now, save_json, today,
 )
+import prescreen  # noqa: E402
 
 CHECK_MODE = False  # --check 时为 True：网页比对只读不存底稿
 
@@ -768,10 +769,13 @@ def main():
             print(f"{mark} {src['id']:<22} 共{st['total']:>3} 窗口内{st['in_window']:>3} 最新:{newest:<10} {st['error']}")
         return
 
-    # 排序、编号
+    # 预筛：归组、粗分、挑重点；再排序、编号
+    pcfg = (load_json(WEIGHTS, {}) or {}).get("prescreen", {})
+    pre = prescreen.annotate(items, pcfg.get("focus_max", prescreen.FOCUS_MAX))
+    pre["cut"] = bool(pcfg.get("cut", False))
     order = list(BUCKETS) + ["auto"]
     items.sort(key=lambda x: (order.index(x["bucket_hint"]) if x["bucket_hint"] in order else 99,
-                              x["source_id"], x["age_h"] if x["age_h"] is not None else 999))
+                              not x["must"], -x["score"]))
     for i, it in enumerate(items, 1):
         it["id"] = f"c{i:03d}"
         seen.setdefault(it["link"], date)
@@ -784,7 +788,7 @@ def main():
     out = {
         "date": date, "generated_at": t_now.isoformat(timespec="seconds"),
         "window_hours": round(hours, 1), "sources_total": len(report), "sources_ok": ok_sources,
-        "tweets": tweet_status, "items": items,
+        "tweets": tweet_status, "prescreen": pre, "items": items,
         "failed_sources": [{"id": s["id"], "name": s["name"], "error": st["error"]}
                            for s, st in report if not st["ok"]],
     }
@@ -792,28 +796,56 @@ def main():
     write_markdown(out)
     save_json(LAST_FETCH, {"at": t_now.isoformat(timespec="seconds")})
     zh = sum(1 for it in items if it["lang"] == "zh")
-    print(f"完成：{len(items)} 条候选（中文 {zh} 条），{ok_sources}/{len(report)} 个信源能用，"
-          f"窗口 {hours:.0f} 小时，推文 {tweet_status['kept']} 条。")
+    print(f"完成：{len(items)} 条候选（中文 {zh} 条，重点 {pre['focus']} 条，同一事件 {pre['clusters']} 组），"
+          f"{ok_sources}/{len(report)} 个信源能用，窗口 {hours:.0f} 小时，推文 {tweet_status['kept']} 条"
+          f"（关注名单 {tweet_status.get('watch_kept', 0)} 条）。")
     print(f"清单：{CANDIDATES / (date + '.md')}")
 
 
 def write_markdown(out: dict) -> None:
+    items = out["items"]
+    cut = (out.get("prescreen") or {}).get("cut")
+    focus = [it for it in items if it.get("focus")] if cut else items
+    rest = [it for it in items if not it.get("focus")] if cut else []
     lines = [f"# 候选清单 {out['date']}",
-             f"时间窗口 {out['window_hours']} 小时；共 {len(out['items'])} 条；"
+             f"时间窗口 {out['window_hours']} 小时；共 {len(items)} 条；"
              f"{out['sources_ok']}/{out['sources_total']} 个信源能用。",
-             "格式：编号 | 多久前 | 信源 | 来源类型 | 语言，下一行标题，再下一行摘要。", ""]
+             (f"**重点候选 {len(focus)} 条，每条都要看**；其余 {len(rest)} 条只列标题，扫一遍，有重要的也可以选。"
+              if cut else f"**{len(items)} 条每条都要看。**"),
+             "标 ★ 的是必看：一手来源、关注名单、官方页面更新、多家报道的同一件事，排在每块前面。",
+             "格式：编号 | 多久前 | 信源 | 来源类型 | 语言 [| 同一事件编号]，下一行标题，再下一行摘要。",
+             "同一事件编号（如 e3）是脚本按标题相似度归的组，多半讲同一件事；归错了就自己拆开。", ""]
+    groups: dict[str, list[dict]] = {}
+    for it in items:
+        if it.get("cluster"):
+            groups.setdefault(it["cluster"], []).append(it)
+    if groups:
+        lines += ["## 同一事件的多家报道（脚本归组）", ""]
+        for cid, g in sorted(groups.items(), key=lambda x: -len(x[1])):
+            lines.append(f"- {cid}：{len(g)} 条（{'、'.join(x['id'] for x in g)}）{g[0]['title'][:60]}")
+    lines += ["", "# 一、重点候选" if cut else "# 全部候选"]
     cur = None
-    for it in out["items"]:
+    for it in focus:
         b = it["bucket_hint"]
         if b != cur:
             cur = b
             name = f"{'AI' if BUCKETS[b][0] == 'ai' else '世界'} · {BUCKETS[b][1]}" if b in BUCKETS \
                 else "领域待判断（社媒、汇总、热帖）"
             lines += ["", f"## {name}（{b}）", ""]
-        lines.append(f"- {it['id']} | {fmt_age(it['age_h'])} | {it['source']} | {it['type']} | {it['lang']}")
+        tags = f" | 同一事件 {it['cluster']} · 共 {it['cluster_size']} 条" if it.get("cluster") else ""
+        if "news.google.com" in it["link"]:
+            pub = (it.get("extra") or {}).get("publisher_url", "")
+            tags += f" | 经 Google 新闻跳转{'，原文在 ' + pub if pub else ''}，读不到原文"
+        star = "★ " if it.get("must") else ""
+        lines.append(f"- {star}{it['id']} | {fmt_age(it['age_h'])} | {it['source']} | {it['type']} | {it['lang']}{tags}")
         lines.append(f"  {it['title']}")
         if it["summary"]:
             lines.append(f"  > {it['summary']}")
+    if rest:
+        lines += ["", "# 二、其余候选（只有标题）", ""]
+    for it in rest:
+        tag = f" | {it['cluster']}" if it.get("cluster") else ""
+        lines.append(f"- {it['id']} | {it['source']}{tag} | {it['title']}")
     if out["failed_sources"]:
         lines += ["", "## 今天没抓到的信源", ""]
         lines += [f"- {f['name']}：{f['error']}" for f in out["failed_sources"]]
