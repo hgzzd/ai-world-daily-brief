@@ -31,8 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    BUCKETS, CANDIDATES, DATA, SEEN, SNAPSHOTS, SOURCE_STATUS, SOURCES, WEIGHTS, X_WATCHLIST,
-    load_json, now, save_json, today,
+    BUCKETS, CANDIDATES, DATA, SEEN, SNAPSHOTS, SOURCE_HISTORY, SOURCE_STATUS, SOURCES, WEIGHTS,
+    X_WATCHLIST, load_json, now, save_json, set_run_status, today,
 )
 import prescreen  # noqa: E402
 
@@ -756,6 +756,12 @@ def main():
                      f"{tweet_status['watch_found']} 条，保留了关注名单 {tweet_status['watch_kept']} 条")}
 
     save_json(SOURCE_STATUS, status_all)
+    if not args.check and not args.only:  # 只记完整的正式抓取，周报用来算信源健康
+        SOURCE_HISTORY.parent.mkdir(parents=True, exist_ok=True)
+        with open(SOURCE_HISTORY, "a", encoding="utf-8") as f:
+            for src, st in report:
+                f.write(json.dumps({"date": date, "id": src["id"], "ok": st["ok"], "items": st["in_window"],
+                                    "error": (st["error"] or "")[:120]}, ensure_ascii=False) + "\n")
 
     if args.check:
         ok = sum(1 for _, st in report if st["ok"])
@@ -795,6 +801,10 @@ def main():
     save_json(CANDIDATES / f"{date}.json", out)
     write_markdown(out)
     save_json(LAST_FETCH, {"at": t_now.isoformat(timespec="seconds")})
+    if not args.only:
+        set_run_status("fetch", {"ok": ok_sources > 0, "items": len(items), "sources_ok": ok_sources,
+                                 "sources_total": len(report),
+                                 "failed": [f"{s['name']}：{st['error'][:60]}" for s, st in report if not st["ok"]][:15]})
     zh = sum(1 for it in items if it["lang"] == "zh")
     print(f"完成：{len(items)} 条候选（中文 {zh} 条，重点 {pre['focus']} 条，同一事件 {pre['clusters']} 组），"
           f"{ok_sources}/{len(report)} 个信源能用，窗口 {hours:.0f} 小时，推文 {tweet_status['kept']} 条"

@@ -8,17 +8,30 @@
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    ARTICLES, BRIEFS, BUCKETS, CANDIDATES, DRAFTS, load_json, load_pirs, now, read_jsonl, save_json,
-    today,
+    ARTICLES, BRIEFS, BUCKETS, CANDIDATES, DRAFTS, WEP, apply_assessments, load_json, load_pirs, now,
+    read_jsonl, save_json, set_run_status, today,
 )
 
 SCORE_KEYS = ("impact", "novelty", "credibility", "durability")
 DEEP_HEADINGS = ("来龙去脉", "各方观点", "会影响什么")
+CUT_LIST = 20  # 落选清单留几条
+_PUNCT = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "—": "-", "–": "-", "…": " ", " ": " "})
+
+
+def norm(s: str) -> str:
+    """核对引句用：统一引号、破折号、空白和大小写。"""
+    return re.sub(r"\s+", " ", (s or "").lower().translate(_PUNCT)).strip()
+
+
+def fail(msg: str) -> None:
+    set_run_status("brief", {"ok": False, "errors": [msg]})
+    sys.exit("错误：" + msg)
 
 
 def main():
@@ -28,11 +41,36 @@ def main():
     cand = load_json(CANDIDATES / f"{date}.json")
     draft = load_json(DRAFTS / f"{date}.json")
     if not cand:
-        sys.exit(f"错误：没有候选清单 {CANDIDATES / (date + '.json')}")
+        fail(f"没有候选清单 {CANDIDATES / (date + '.json')}")
     if not draft:
-        sys.exit(f"错误：没有草稿 {DRAFTS / (date + '.json')}")
+        fail(f"没有草稿 {DRAFTS / (date + '.json')}")
     by_id = {c["id"]: c for c in cand["items"]}
-    read_urls = {r["url"] for r in read_jsonl(ARTICLES / f"{date}.jsonl")}
+    read_rows = read_jsonl(ARTICLES / f"{date}.jsonl")
+    read_urls = {r["url"] for r in read_rows}
+    read_texts = []  # (网址, 规范化后的正文)
+    for r in read_rows:
+        f = ARTICLES / r["file"] if r.get("file") else None
+        if f and f.is_file():
+            read_texts.append((r["url"], norm(f.read_text("utf-8", errors="replace"))))
+
+    def check_quote(raw, where):
+        """引句必须能在这条引用的候选（标题、摘要）或今天读过的原文里原样找到。"""
+        q = (raw.get("quote") or "").strip().strip('"“”「」『』\'')
+        if not q:
+            errors.append(f"{where}：缺 quote，要从这条引用的候选或读过的原文里原样摘一句")
+            return "", ""
+        if not 6 <= len(q) <= 220:
+            errors.append(f"{where}：quote {len(q)} 字，要在 6–220 字之间")
+        nq = norm(q)
+        for cid in raw.get("ids") or []:
+            c = by_id.get(cid)
+            if c and nq in norm(c["title"] + " " + c["summary"]):
+                return q, c["source"]
+        for url, t in read_texts:
+            if nq in t:
+                return q, url
+        errors.append(f"{where}：引句「{q[:40]}」在它引用的候选和今天读过的原文里都找不到，要原样摘录，不能改写或翻译")
+        return q, ""
 
     def src_list(ids, where):
         out, seen_links = [], set()
@@ -96,6 +134,7 @@ def main():
         srcs = src_list(raw.get("ids"), where)
         types = {s["type"] for s in srcs}
         auto_unverified = bool(srcs) and types == {"社媒"}  # 只有社媒来源；传闻类由模型在草稿里标
+        quote, quote_from = check_quote(raw, where)
         return {
             "id": new_id, "section": sec, "bucket": b, "bucket_name": BUCKETS[b][1] if b else "",
             "title": text(raw.get("title"), where, "标题", 8, 40, 80),
@@ -105,6 +144,7 @@ def main():
             "wildcard": bool(raw.get("wildcard")),
             "scores": sc, "score": round(sum(sc.values()) / 4, 2),
             "pirs": pir_list(raw, where),
+            "quote": quote, "quote_from": quote_from,
             "sources": srcs,
         }
 
@@ -158,12 +198,49 @@ def main():
     if allq and not 0.15 <= zh_items / len(allq) <= 0.40:
         warns.append(f"带中文来源的条目 {zh_items}/{len(allq)}，目标占 20–30%（质量优先，可以低一点）")
 
+    # 关注问题的判断更新
+    titles = {x["id"]: x["title"] for x in allq + deeps}
+    ups = []
+    for i, a in enumerate(draft.get("assessments") or [], 1):
+        where = f"判断{i}"
+        pid = a.get("pir")
+        if pid not in pir_text:
+            errors.append(f"{where}：关注问题编号 {pid} 不存在")
+            continue
+        if a.get("wep") not in WEP:
+            errors.append(f"{where}：wep 只能是 {'、'.join(WEP)} 之一")
+        j = text(a.get("judgment"), where, "judgment", 10, 100, 160)
+        because = a.get("because") or []
+        bad = [x for x in because if x not in titles]
+        if bad or not because:
+            errors.append(f"{where}：because 要写今天简报里的条目编号（如 h1、a3、w2、d1）"
+                          + (f"，{', '.join(map(str, bad))} 不存在" if bad else "，不能为空"))
+        ups.append({"pir": pid, "q": pir_text[pid], "judgment": j, "wep": a.get("wep"),
+                    "because": [{"date": date, "item_id": x, "title": titles[x]} for x in because if x in titles]})
+    if len({u["pir"] for u in ups}) != len(ups):
+        errors.append("同一个关注问题的判断写了不止一次，合成一条")
+    if len(ups) > 8:
+        warns.append(f"今天改了 {len(ups)} 个判断，偏多：只写真被今天的事改变了的")
+
     for w in warns:
         print("提醒：" + w)
     if errors:
         for e in errors:
             print("错误：" + e)
+        set_run_status("brief", {"ok": False, "errors": errors[:6], "warns": len(warns)})
         sys.exit(1)
+
+    # 落选清单和预筛命中率
+    used = {cid for key in ("headlines", "ai", "world", "deep_reads")
+            for r in draft.get(key) or [] for cid in r.get("ids") or []}
+    picked = [by_id[c] for c in used if c in by_id]
+    used_clusters = {c.get("cluster") for c in picked if c.get("cluster")}
+    rest = [c for c in cand["items"] if c["id"] not in used and c.get("cluster") not in used_clusters]
+    cut = [{"id": c["id"], "title": c["title"], "source": c["source"], "url": c["link"], "type": c["type"],
+            "lang": c["lang"], "bucket_hint": c["bucket_hint"], "score": c.get("score"),
+            "cluster_size": c.get("cluster_size", 1)}
+           for c in sorted(rest, key=lambda c: -(c.get("score") or 0))[:CUT_LIST]]
+    updates = apply_assessments(ups, date)
 
     brief = {
         "date": date, "generated_at": now().isoformat(timespec="seconds"),
@@ -171,10 +248,14 @@ def main():
         "stats": {"candidates": len(cand["items"]), "sources_ok": cand["sources_ok"],
                   "sources_total": cand["sources_total"], "items": len(allq), "ai": n_ai,
                   "world": len(allq) - n_ai, "zh_items": zh_items, "wildcards": n_wild,
-                  "pir_items": sum(1 for x in allq if x["pirs"])},
+                  "pir_items": sum(1 for x in allq if x["pirs"]),
+                  "prescreen": {"picked": len(picked), "in_focus": sum(1 for c in picked if c.get("focus")),
+                                "cut_enabled": bool((cand.get("prescreen") or {}).get("cut"))}},
         "headlines": heads, "ai": ai, "world": world, "deep_reads": deeps,
+        "assessment_updates": updates, "cut": cut,
     }
     save_json(BRIEFS / f"{date}.json", brief)
+    set_run_status("brief", {"ok": True, "items": len(allq), "deep_reads": len(deeps), "warns": len(warns)})
     print(f"完成：{BRIEFS / (date + '.json')}，快讯 {len(allq)} 条（AI {n_ai}、世界 {len(allq) - n_ai}、"
           f"破圈 {n_wild}、带中文来源 {zh_items}），深读 {len(deeps)} 篇。网页：http://127.0.0.1:8765/#/d/{date}")
 

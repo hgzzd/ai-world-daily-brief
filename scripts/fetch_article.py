@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import re
 import sys
@@ -83,8 +84,14 @@ def main():
     paras = p.art if sum(map(len, p.art)) > 600 else p.all
     body = "\n\n".join(paras)
     title = html.unescape(p.title).strip()
+    # 存下正文：build_brief.py 核对引句时要用
+    folder = ARTICLES / today()
+    folder.mkdir(parents=True, exist_ok=True)
+    fname = hashlib.sha1(a.url.encode("utf-8")).hexdigest()[:16] + ".txt"
+    (folder / fname).write_text(f"{title}\n\n{body}"[:60000], encoding="utf-8")
     append_jsonl(ARTICLES / f"{today()}.jsonl", {"at": now().isoformat(timespec="seconds"),
-                                                  "url": a.url, "title": title, "chars": len(body)})
+                                                  "url": a.url, "title": title, "chars": len(body),
+                                                  "file": f"{today()}/{fname}"})
     print(f"# {title}\n{a.url}\n正文 {len(body)} 字{'（可能有付费墙或抓不全）' if len(body) < 800 else ''}\n")
     print(body[: a.chars])
 

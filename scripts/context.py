@@ -14,7 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    BRIEFS, BUCKETS, CANDIDATES, FEEDBACK, WEIGHTS, load_json, load_pirs, now, read_jsonl,
+    ASSESSMENTS, BRIEFS, BUCKETS, CANDIDATES, FEEDBACK, STYLE_REASONS, WEIGHTS, WEP, load_json, load_pirs,
+    now, read_jsonl,
 )
 
 WEEKDAYS = "一二三四五六日"
@@ -35,9 +36,13 @@ def feedback_block(votes: list[dict]) -> list[str]:
         return ["（这段时间还没有反馈）"]
     by_bucket = collections.defaultdict(lambda: [0, 0])
     by_source = collections.defaultdict(lambda: [0, 0])
+    style = 0
     for r in votes:
         k = 0 if r["vote"] == "up" else 1
-        if not r.get("wildcard"):  # 破圈条目不影响偏好
+        reasons = set(r.get("reasons") or [])
+        if reasons and reasons <= STYLE_REASONS:  # 只说写法好坏、重复，不算对话题的偏好
+            style += 1
+        elif not r.get("wildcard"):  # 破圈条目不影响偏好
             by_bucket[r.get("bucket")][k] += 1
         for s in r.get("sources") or []:
             by_source[s][k] += 1
@@ -49,11 +54,14 @@ def feedback_block(votes: list[dict]) -> list[str]:
     for s, (u, d) in sorted(by_source.items(), key=lambda x: -x[1][1]):
         if d:
             lines.append(f"- {s}：{u} / {d}")
-    notes = [r for r in votes if r.get("note")]
+    if style:
+        lines.append(f"另有 {style} 次反馈只关于写法或重复（没算进领域偏好），照着改写法。")
+    notes = [r for r in votes if r.get("note") or r.get("reasons")]
     if notes:
-        lines.append("用户写的原因（最近的在前）：")
-        for r in sorted(notes, key=lambda r: r.get("at", ""), reverse=True)[:20]:
-            lines.append(f"- [{'多来点' if r['vote'] == 'up' else '少来点'}] {r.get('title', '')} —— {r['note']}")
+        lines.append("用户选的原因和写的话（最近的在前）：")
+        for r in sorted(notes, key=lambda r: r.get("at", ""), reverse=True)[:25]:
+            why = "；".join(list(r.get("reasons") or []) + ([r["note"]] if r.get("note") else []))
+            lines.append(f"- [{'多来点' if r['vote'] == 'up' else '少来点'}] {r.get('title', '')} —— {why}")
     return lines
 
 
@@ -80,11 +88,11 @@ def daily():
     out.append(f"- 其中固定 {w.get('wildcards_per_day', 2)} 条标为破圈（wildcard）。")
     pirs = load_pirs()
     if pirs:
-        out += ["", "## 关注问题（PIR）",
-                "用户要持续回答的问题。挑选时优先选能回答这些问题的事件；草稿里每条的 pirs 写它回答了哪几个编号。"]
-        for b, (_, bn) in BUCKETS.items():
-            if pirs.get(b):
-                out.append(f"- {bn}（{b}）：" + "；".join(f"{q['id']} {q['q']}" for q in pirs[b]))
+        out += ["", "## 关注问题（PIR）和当前判断",
+                "用户要持续回答的问题。挑选时优先选能回答这些问题的事件；草稿里每条的 pirs 写它回答了哪几个编号。",
+                "每个问题下面是目前的判断。今天的事改变了哪个判断（或者够写第一版了），按任务说明里的"
+                "\"判断更新\"写进草稿的 assessments。"]
+        out += judgments_block(pirs)
     out += ["", "## 近 14 天的反馈"]
     since = (t.date() - dt.timedelta(days=14)).isoformat()
     out += feedback_block(latest_votes(since))
@@ -155,7 +163,25 @@ def weekly(week: str | None):
         out.append("（这一周没有日报）")
     else:
         out += pir_coverage(a.isoformat(), z.isoformat())
+        out += ["", "## 关注问题的当前判断（复核用）"] + judgments_block(load_pirs())
+        import validate  # 延迟导入：要联网抓维基百科
+        out += validate.report_lines(validate.check_week(a, z))
     print("\n".join(out))
+
+
+def judgments_block(pirs: dict) -> list[str]:
+    judg = load_json(ASSESSMENTS, {}) or {}
+    out = [f"估计性用语只能用：" + "、".join(f"{k}（{v}）" for k, v in WEP.items()) + "。"]
+    for b, (_, bn) in BUCKETS.items():
+        if not pirs.get(b):
+            continue
+        out.append(f"### {bn}（{b}）")
+        for q in pirs[b]:
+            j = judg.get(q["id"])
+            cur = (f"当前判断（{j['wep']}，{j['updated']} 更新）：{j['judgment']}" if j else "当前判断：还没有")
+            out.append(f"- {q['id']} {q['q']}")
+            out.append(f"  {cur}")
+    return out
 
 
 def pir_coverage(since: str, until: str) -> list[str]:

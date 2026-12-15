@@ -13,10 +13,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    BRIEFS, BUCKETS, DRAFTS, WEEKLY, WEIGHTS, WEIGHTS_HISTORY,
-    append_jsonl, load_json, now, read_jsonl, save_json,
+    BRIEFS, BUCKETS, DRAFTS, WEEKLY, WEIGHTS, WEIGHTS_HISTORY, WEP,
+    append_jsonl, apply_assessments, load_json, load_pirs, now, read_jsonl, save_json, today,
 )
 from context import latest_votes, week_range  # noqa: E402
+import validate  # noqa: E402
+
+VERDICTS = ("选漏了", "信源没覆盖")
 
 
 def revert():
@@ -91,6 +94,42 @@ def main():
         tot = sum(v for k, v in new.items() if BUCKETS[k][0] == sec and isinstance(v, int))
         if tot != 100:
             errors.append(f"{'AI' if sec == 'ai' else '世界'}板块各块加起来是 {tot}，要正好 100")
+    # 复核判断
+    pir_text = {q["id"]: q["q"] for qs in load_pirs().values() for q in qs}
+    ups = []
+    for i, x in enumerate(draft.get("assessments") or [], 1):
+        where = f"判断{i}"
+        if x.get("pir") not in pir_text:
+            errors.append(f"{where}：关注问题编号 {x.get('pir')} 不存在")
+            continue
+        if x.get("wep") not in WEP:
+            errors.append(f"{where}：wep 只能是 {'、'.join(WEP)} 之一")
+        j = (x.get("judgment") or "").strip()
+        if not 10 <= len(j) <= 160:
+            errors.append(f"{where}：judgment {len(j)} 字，要在 10–160 字之间")
+        because = []
+        for r in x.get("because") or []:
+            tt = title_of((r or {}).get("date"), (r or {}).get("item_id"))
+            if not tt:
+                errors.append(f"{where}：because 引用的 {r} 不存在")
+            else:
+                because.append({"date": r["date"], "item_id": r["item_id"], "title": tt})
+        if not because:
+            errors.append(f"{where}：because 不能为空")
+        ups.append({"pir": x["pir"], "q": pir_text[x["pir"]], "judgment": j, "wep": x.get("wep"), "because": because})
+
+    # 漏报复盘
+    misses = []
+    for i, m in enumerate(draft.get("misses") or [], 1):
+        if m.get("verdict") not in VERDICTS:
+            errors.append(f"漏报{i}：verdict 只能是 {'或'.join(VERDICTS)}")
+        if not (m.get("event") or "").strip():
+            errors.append(f"漏报{i}：缺 event")
+        misses.append({"date": str(m.get("date", ""))[:10], "event": (m.get("event") or "").strip()[:200],
+                       "verdict": m.get("verdict"), "fix": (m.get("fix") or "").strip()[:60]})
+    if len(misses) > 8:
+        errors.append(f"漏报最多写 8 件，现在 {len(misses)} 件")
+
     for x in warns:
         print("提醒：" + x)
     if errors:
@@ -109,7 +148,14 @@ def main():
         append_jsonl(WEIGHTS_HISTORY, {"at": now().isoformat(timespec="seconds"), "action": "adjust",
                                        "week": week, "old": old, "new": new, "reasons": reasons})
     votes = latest_votes(a.isoformat(), z.isoformat())
+    updates = apply_assessments(ups, f"{today()}（周报）")
+    check = validate.check_week(a, z)
+    w_ = check["wiki"]
     out = {"week": week, "range": [a.isoformat(), z.isoformat()],
+           "assessment_updates": updates, "misses": misses,
+           "validation": {"wiki": {k: w_[k] for k in ("events", "in_brief", "in_candidates", "not_in_candidates", "error")},
+                          "official_missed": len(check["official_missed"]), "prescreen": check["prescreen"]},
+           "source_health": check["source_health"],
            "generated_at": now().isoformat(timespec="seconds"), "model": draft.get("model") or "",
            "summary": (draft.get("summary") or "").strip(), "trends": trends, "changes": changes,
            "feedback_stats": {"up": sum(r["vote"] == "up" for r in votes),

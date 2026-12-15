@@ -26,6 +26,21 @@ SOURCES = CONFIG / "sources.json"
 PIRS = CONFIG / "pirs.json"
 X_WATCHLIST = CONFIG / "x_watchlist.json"
 SNAPSHOTS = DATA / "snapshots"
+ASSESSMENTS = DATA / "assessments.json"      # 每个关注问题的当前判断
+RUN_STATUS = DATA / "run_status.json"        # 今天跑到哪一步、有没有出错
+SOURCE_HISTORY = DATA / "source_history.jsonl"  # 每次抓取每个信源的结果，周报算信源健康
+VALIDATION = DATA / "validation"             # 外部验证用的参照（维基百科时事）
+
+# 估计性用语：判断只能用这 5 个词
+WEP = {"几乎肯定": "90% 以上", "很可能": "70–90%", "可能": "30–70%", "不太可能": "10–30%", "几乎不可能": "10% 以下"}
+
+# 反馈原因：点"多来点 / 少来点"后弹出来的常用原因。STYLE_REASONS 只关于写法或重复，不算话题偏好
+FEEDBACK_REASONS = {
+    "up": ["这类话题多来点", "这个信源好", "想看更深的分析", "写得好", "对我有直接用处"],
+    "down": ["这类话题不感兴趣", "不重要", "写得不好或没讲清", "重复了，之前报过", "来源不可靠", "太技术了", "太浅了"],
+}
+STYLE_REASONS = {"写得好", "写得不好或没讲清", "重复了，之前报过"}
+CUSTOM_REASONS = DATA / "custom_reasons.json"  # 用户自己写过的原因，下次也弹出来
 
 # 领域分块：key -> (板块, 中文名)
 BUCKETS: dict[str, tuple[str, str]] = {
@@ -50,6 +65,35 @@ SOURCE_TYPES = ["一手", "精选", "社媒", "独立分析", "前瞻"]
 def load_pirs() -> dict[str, list[dict]]:
     """关注问题：块 key -> [{"id", "q"}]。"""
     return (load_json(PIRS, {}) or {}).get("pirs", {})
+
+
+def set_run_status(step: str, info: dict) -> None:
+    """记下今天某一步（fetch / brief）的结果；日期变了就从头记。"""
+    st = load_json(RUN_STATUS, {}) or {}
+    d = today()
+    if st.get("date") != d:
+        st = {"date": d}
+    st[step] = dict(info, at=now().isoformat(timespec="seconds"))
+    save_json(RUN_STATUS, st)
+
+
+def apply_assessments(updates: list[dict], when: str) -> list[dict]:
+    """把新判断写进 data/assessments.json，旧判断进历史。同一天重跑会覆盖当天的，不重复记历史。
+    updates 每条：{"pir", "q", "judgment", "wep", "because": [...]}。返回带旧判断的变更列表。"""
+    allj = load_json(ASSESSMENTS, {}) or {}
+    out = []
+    for u in updates:
+        prev = allj.get(u["pir"])
+        hist = list((prev or {}).get("history") or [])
+        if prev and prev.get("updated") != when:
+            hist.append({k: prev[k] for k in ("judgment", "wep", "updated", "because") if k in prev})
+        base = hist[-1] if hist else None  # 今天之前的那版判断
+        allj[u["pir"]] = {"q": u["q"], "judgment": u["judgment"], "wep": u["wep"], "updated": when,
+                          "because": u["because"], "history": hist[-20:]}
+        out.append(dict(u, prev_judgment=(base or {}).get("judgment"), prev_wep=(base or {}).get("wep")))
+    if updates:
+        save_json(ASSESSMENTS, allj)
+    return out
 
 
 def now() -> dt.datetime:
