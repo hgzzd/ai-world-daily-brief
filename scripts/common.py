@@ -18,6 +18,7 @@ BRIEFS = DATA / "briefs"
 WEEKLY = DATA / "weekly"
 ARTICLES = DATA / "articles"
 FEEDBACK = DATA / "feedback.jsonl"
+MARKS = DATA / "marks.json"                  # 网页上的已读和收藏：{"read": {日期: [条目 id]}, "stars": [{date, id, at}]}
 SOURCE_STATUS = DATA / "source_status.json"
 SEEN = DATA / "seen.json"
 WEIGHTS = CONFIG / "weights.json"

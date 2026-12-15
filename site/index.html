@@ -2,30 +2,17 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>每日简报</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231d1b16'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='%23f7f5f0' font-family='serif'>报</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23007aff'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='-apple-system,sans-serif' font-weight='600'>报</text></svg>">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="page">
-  <header class="masthead">
-    <p class="kicker" id="kicker">AI 与世界前沿 · 新 · 精 · 深</p>
-    <h1><a href="#/">每日简报</a></h1>
-    <nav class="tabs" aria-label="页面">
-      <a href="#/" data-tab="daily">日报</a>
-      <a href="#/weekly" data-tab="weekly">周报</a>
-      <a href="#/judgments" data-tab="judgments">判断</a>
-      <a href="#/sources" data-tab="sources">信源</a>
-    </nav>
-  </header>
-  <main id="main" tabindex="-1"><p class="loading">正在加载…</p></main>
-  <footer class="colophon" id="colophon">
-    <p><b>来源类型</b>：一手＝官方发布、论文、通讯社原始报道；精选＝媒体和汇总简报；社媒＝X、Hacker News 等社区；独立分析＝个人作者和研究机构的分析；前瞻＝预测市场。</p>
-    <p><b>未证实</b>＝只有社媒来源，或属于传闻、据称、单方说法，还没被证实。<b>破圈</b>＝不在你偏好里、但全世界都在关注的大事，不受反馈影响。</p>
-  </footer>
-</div>
-<script src="/app.js"></script>
+<a class="skip" href="#main">跳到正文</a>
+<div id="app"><p class="boot">正在加载…</p></div>
+<script type="module" src="/js/app.js"></script>
 </body>
 </html>
