@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import threading
@@ -18,11 +19,12 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    BRIEFS, BUCKETS, FEEDBACK, SITE, SOURCE_STATUS, SOURCES, WEEKLY, WEIGHTS,
-    append_jsonl, load_json, now, read_jsonl, save_json,
+    ASSESSMENTS, BRIEFS, BUCKETS, CUSTOM_REASONS, FEEDBACK, FEEDBACK_REASONS, RUN_STATUS, SITE,
+    SOURCE_STATUS, SOURCES, WEEKLY, WEIGHTS, WEP, append_jsonl, load_json, load_pirs, now, read_jsonl,
+    save_json, today,
 )
 
-HOST, PORT = "127.0.0.1", 8765
+HOST, PORT = "127.0.0.1", int(os.environ.get("INFOBRIEF_PORT", "8765"))
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 WEEK_RE = re.compile(r"^\d{4}-W\d{2}$")
@@ -104,8 +106,21 @@ class Handler(BaseHTTPRequestHandler):
             votes = {}
             for r in read_jsonl(FEEDBACK):
                 if r.get("date") == date:
-                    votes[r["item_id"]] = {"vote": r.get("vote"), "note": r.get("note", "")}
+                    votes[r["item_id"]] = {"vote": r.get("vote"), "note": r.get("note", ""),
+                                           "reasons": r.get("reasons") or []}
             return self._json({k: v for k, v in votes.items() if v["vote"] in ("up", "down")})
+        if path == "/api/status":
+            briefs = list_ids(BRIEFS, DATE_RE)
+            return self._json({"today": today(), "now": now().isoformat(timespec="seconds"),
+                               "latest_brief": briefs[0] if briefs else None,
+                               "run": load_json(RUN_STATUS, {}) or {}})
+        if path == "/api/assessments":
+            return self._json({"pirs": load_pirs(), "assessments": load_json(ASSESSMENTS, {}) or {}, "wep": WEP,
+                               "buckets": {k: {"section": v[0], "name": v[1]} for k, v in BUCKETS.items()}})
+        if path == "/api/feedback-reasons":
+            custom = load_json(CUSTOM_REASONS, {}) or {}
+            return self._json({v: FEEDBACK_REASONS[v] + [c for c in custom.get(v, []) if c not in FEEDBACK_REASONS[v]]
+                               for v in ("up", "down")})
         if path == "/api/sources":
             cfg = load_json(SOURCES, {})
             status = load_json(SOURCE_STATUS, {}) or {}
@@ -136,13 +151,24 @@ class Handler(BaseHTTPRequestHandler):
             it = find_item(brief or {}, item_id)
             if not it:
                 return self._err(404, "找不到这条")
+            reasons = body.get("reasons") or []
+            if not isinstance(reasons, list) or len(reasons) > 10 or \
+                    not all(isinstance(x, str) and 0 < len(x.strip()) <= 40 for x in reasons):
+                return self._err(400, "原因格式不对：最多 10 个，每个 40 字以内")
+            reasons = [x.strip() for x in reasons] if vote in ("up", "down") else []
+            custom_new = [x for x in reasons if x not in FEEDBACK_REASONS.get(vote, [])]
             rec = {"at": now().isoformat(timespec="seconds"), "date": date, "item_id": item_id,
-                   "vote": vote, "note": str(body.get("note", ""))[:300],
+                   "vote": vote, "note": str(body.get("note", ""))[:300], "reasons": reasons,
                    "bucket": it.get("bucket"), "wildcard": bool(it.get("wildcard")),
                    "title": it.get("title"),
                    "sources": [s.get("source_id") or s.get("name") for s in it.get("sources", [])]}
             with LOCK:
                 append_jsonl(FEEDBACK, rec)
+                if custom_new:  # 自己写过的原因记下来，下次也弹出来（每种最多记 10 个，新的在前）
+                    custom = load_json(CUSTOM_REASONS, {}) or {}
+                    lst = [x for x in custom.get(vote, []) if x not in custom_new]
+                    custom[vote] = (custom_new + lst)[:10]
+                    save_json(CUSTOM_REASONS, custom)
             return self._json({"ok": True})
         m = re.match(r"^/api/sources/([a-z0-9-]+)$", path)
         if m and ID_RE.match(m.group(1)):
