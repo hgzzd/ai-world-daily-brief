@@ -16,9 +16,11 @@ import email.utils
 import gzip
 import hashlib
 import html
+import ipaddress
 import json
 import math
 import re
+import socket
 import sys
 import urllib.error
 import urllib.parse
@@ -51,6 +53,72 @@ POLY_SKIP_TITLE = re.compile(r"(up or down|price of|above \$|below \$| vs\.? |o/
 
 # ---------- 网络 ----------
 
+MAX_BYTES = 15 * 1024 * 1024  # 下载和解压后都不超过 15 MB
+FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+
+
+def check_public_url(url: str) -> None:
+    """只允许访问公网地址：拒绝本机、内网、链路本地等地址，防止被网页内容诱导去访问本机服务。"""
+    u = urllib.parse.urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ValueError("只接受 http/https 网址")
+    try:
+        ipaddress.ip_address(u.hostname)
+        literal_ip = True
+    except ValueError:
+        literal_ip = False
+    try:
+        infos = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80),
+                                   proto=socket.IPPROTO_TCP)
+    except socket.gaierror as e:
+        raise urllib.error.URLError(e) from e
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_global:
+            continue
+        if not literal_ip and ip in FAKE_IP_NET:  # 本机代理软件的 fake-ip 模式：域名被解析到这一段
+            continue
+        raise ValueError(f"拒绝访问本机或内网地址：{u.hostname}")
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_public_url(newurl)  # 每次跳转都再查一遍
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SafeRedirect)
+
+
+def _decompress(data: bytes, enc: str) -> bytes:
+    if enc == "gzip" or data[:2] == b"\x1f\x8b":
+        modes = [47]  # gzip
+    elif enc == "deflate":
+        modes = [15, -15]  # zlib 包装，或裸 deflate
+    else:
+        return data
+    for wbits in modes:
+        try:
+            d = zlib.decompressobj(wbits)
+            out = d.decompress(data, MAX_BYTES + 1)
+        except zlib.error:
+            continue
+        if len(out) > MAX_BYTES or d.unconsumed_tail:
+            raise ValueError("解压后超过 15 MB，放弃")
+        return out
+    raise ValueError("解压失败")
+
+
+def _open(req: urllib.request.Request, timeout: int) -> bytes:
+    check_public_url(req.full_url)
+    with _OPENER.open(req, timeout=timeout) as r:
+        data = r.read(MAX_BYTES + 1)
+        enc = (r.headers.get("Content-Encoding") or "").lower()
+    if len(data) > MAX_BYTES:
+        raise ValueError("响应超过 15 MB，放弃")
+    return _decompress(data, enc)
+
+
 def _http_get(url: str, ua: str, timeout: int) -> bytes:
     req = urllib.request.Request(url, headers={
         "User-Agent": ua,
@@ -59,17 +127,15 @@ def _http_get(url: str, ua: str, timeout: int) -> bytes:
         "Accept-Encoding": "gzip, deflate",
         "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
     })
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read()
-        enc = (r.headers.get("Content-Encoding") or "").lower()
-    if enc == "gzip" or data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
-    elif enc == "deflate":
-        try:
-            data = zlib.decompress(data)
-        except zlib.error:
-            data = zlib.decompress(data, -zlib.MAX_WBITS)
-    return data
+    return _open(req, timeout)
+
+
+def post_form(url: str, body: str, timeout: int = 20) -> bytes:
+    req = urllib.request.Request(url, data=body.encode("utf-8"), method="POST", headers={
+        "User-Agent": BROWSER_UA, "Accept-Encoding": "gzip, deflate",
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+    })
+    return _open(req, timeout)
 
 
 def get(url: str, timeout: int = 20) -> bytes:
@@ -340,9 +406,30 @@ def page_lines(data: bytes) -> list[str]:
     return lines
 
 
+NOISE_RES = [
+    re.compile(r"^[\W\d_]+$"),  # 没有字母和汉字：纯数字、纯符号
+    re.compile(r"(?i)(publish\s*date|last\s*(updated|modified)|updated?\s*(at|on)?|modified|"
+               r"更新时间|发布时间|更新于|发布于)\s*[:：]?\s*\d"),
+    re.compile(r"(?i)^\(?\s*[\d,.]+\s*(万|k|m)?\s*(人评价|人读过|人想读|人在读|次阅读|阅读|浏览|评论|"
+               r"views?|reads?|stars?|likes?|comments?|votes?|downloads?)\s*\)?$"),
+    re.compile(r"^\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?(\s*\d{1,2}:\d{2}(:\d{2})?)?$"),
+    re.compile(r"(?i)^(copyright|©|\(c\)|版权所有|备案号|ICP)"),
+    re.compile(r"(?i)produced by .*cms|网站群内容管理系统"),
+]
+NUM_RUN = re.compile(r"\d[\d,.]*")
+
+
+def is_noise(line: str, src: dict) -> bool:
+    if any(r.search(line) for r in NOISE_RES):
+        return True
+    return any(re.search(p, line) for p in src.get("ignore", []))
+
+
 def fetch_page_diff(src: dict, cutoff: dt.datetime) -> list[dict]:
     """网页比对：抓官方页面（价格页、更新日志、公告页），和上次存的底稿比，有新增内容就出一条候选。
-    第一次运行只存底稿，不出候选。"""
+    第一次运行只存底稿，不出候选。
+    去噪：纯数字、时间戳、评价人数这类行不算；一行里只有数字变了也不算，
+    除非信源设了 numbers_matter（价格页），那时写成"旧 → 新"。"""
     lines = page_lines(get(src["url"], timeout=25))
     if len(lines) < src.get("min_lines", 15):
         raise ValueError(f"只读到 {len(lines)} 行文字，页面可能靠脚本渲染，不适合网页比对")
@@ -356,18 +443,37 @@ def fetch_page_diff(src: dict, cutoff: dt.datetime) -> list[dict]:
     if old is None:
         return []
     old_set, new_set = set(old), set(lines)
-    added = [ln for ln in lines if ln not in old_set]
-    removed = sum(1 for ln in old if ln not in new_set)
-    if not added:
+    old_by_sig: dict[str, str] = {}
+    for ln in old:
+        old_by_sig.setdefault(NUM_RUN.sub("#", ln), ln)
+    added, changed = [], []
+    for ln in lines:
+        if ln in old_set or is_noise(ln, src):
+            continue
+        prev = old_by_sig.get(NUM_RUN.sub("#", ln))
+        if prev is not None and prev not in new_set:  # 同一行只有数字变了
+            if src.get("numbers_matter"):
+                changed.append(f"{prev} → {ln}")
+            continue
+        added.append(ln)
+    removed = sum(1 for ln in old if ln not in new_set and not is_noise(ln, src))
+    if not added and not changed:
         return []
-    digest = hashlib.sha1("\n".join(added).encode("utf-8")).hexdigest()[:10]
+    digest = hashlib.sha1("\n".join(changed + added).encode("utf-8")).hexdigest()[:10]
     note = "页面大改，可能只是改版。" if len(added) > 0.6 * len(lines) else ""
+    head = (changed or added)[0]
+    parts = []
+    if changed:
+        parts.append(f"数字变化 {len(changed)} 处：" + " / ".join(changed[:10]))
+    if added:
+        parts.append(f"新增 {len(added)} 行：" + " / ".join(added[:15]))
     return [{
-        "title": f"{src['name']} 有更新：{added[0][:80]}",
+        "title": f"{src['name']} 有更新：{head[:90]}",
         "link": f"{src['url']}#diff-{digest}",
-        "summary": f"{note}新增 {len(added)} 行、删掉 {removed} 行。新增的原文：" + " / ".join(added[:15]),
+        "summary": f"{note}删掉 {removed} 行。" + "；".join(parts),
         "published": now(), "raw": "",
-        "extra": {"added_lines": len(added), "removed_lines": removed, "page": src["url"]},
+        "extra": {"added_lines": len(added), "changed_lines": len(changed), "removed_lines": removed,
+                  "page": src["url"]},
     }]
 
 
