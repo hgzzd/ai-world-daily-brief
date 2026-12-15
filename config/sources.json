@@ -998,13 +998,14 @@
     },
     {
       "id": "36kr",
-      "name": "36氪（经 Google 新闻）",
-      "url": "https://news.google.com/rss/search?q=when:1d+site:36kr.com+AI&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+      "name": "36氪（AI 相关）",
+      "url": "https://www.36kr.com/feed",
       "kind": "rss",
       "type": "精选",
       "lang": "zh",
       "bucket": "ai_industry",
       "enabled": true,
+      "title_include": "(?i)AI|人工智能|大模型|模型|智能体|Agent|算力|芯片|机器人|GPU|英伟达|OpenAI|Anthropic|DeepSeek|千问|豆包|Kimi|智谱|具身",
       "max_items": 6
     },
     {

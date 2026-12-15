@@ -258,6 +258,9 @@ def parse_feed(data: bytes, naive_tz: dt.tzinfo = dt.timezone.utc) -> list[dict]
                 d["content_raw"] = raw_text(ch)
             elif ln in ("pubdate", "published", "updated", "date", "issued", "created"):
                 dates.setdefault(ln, (ch.text or "").strip())
+            elif ln == "source" and ch.get("url"):  # Google 新闻等聚合源：原文出自哪家
+                d["publisher_url"] = ch.get("url")
+                d["publisher"] = clean_text("".join(ch.itertext()))
         link = d.get("link") or d.get("link_fallback") or ""
         if not link and d.get("guid", "").startswith("http"):
             link = d["guid"]
@@ -273,7 +276,8 @@ def parse_feed(data: bytes, naive_tz: dt.tzinfo = dt.timezone.utc) -> list[dict]
             "summary": summary_src,
             "published": pub,
             "raw": (d.get("summary_raw") or "") + " " + (d.get("content_raw") or "") + " " + link,
-            "extra": {},
+            "extra": ({"publisher": d.get("publisher", ""), "publisher_url": d["publisher_url"]}
+                      if d.get("publisher_url") else {}),
         })
     return out
 

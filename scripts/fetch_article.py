@@ -70,6 +70,9 @@ def main():
     a = ap.parse_args()
     if not re.match(r"^https?://", a.url):
         sys.exit("只接受 http/https 网址")
+    if re.match(r"^https?://news\.google\.com/", a.url):
+        sys.exit("这是 Google 新闻的跳转链接，读不到原文。改用同一事件里其他来源的链接；"
+                 "没有其他来源，就只用候选里的标题和摘要，别读原文。")
     try:
         raw = get(a.url, timeout=25)
     except Exception as e:  # noqa: BLE001
