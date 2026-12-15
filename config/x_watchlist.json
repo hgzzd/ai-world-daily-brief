@@ -1,0 +1,226 @@
+{
+  "_说明": "X 关注名单。我们抓不到 X 时间线；汇总简报、Hacker News 等信源里出现这些账号的推文链接时，一律用 FxTwitter 补全并保留（不被点赞数挤掉），候选里标「关注名单」。加人：照格式加一行；handle 不带 @。 official=true 表示机构官方账号，它的推文算一手来源；个人账号算社媒。",
+  "updated": "2026-12-15",
+  "accounts": [
+    {
+      "handle": "simonw",
+      "name": "Simon Willison",
+      "from": "follow-builders 扩展包"
+    },
+    {
+      "handle": "HamelHusain",
+      "name": "Hamel Husain",
+      "from": "follow-builders 扩展包"
+    },
+    {
+      "handle": "eugeneyan",
+      "name": "Eugene Yan",
+      "from": "follow-builders 扩展包"
+    },
+    {
+      "handle": "natolambert",
+      "name": "Nathan Lambert",
+      "from": "follow-builders 扩展包"
+    },
+    {
+      "handle": "rasbt",
+      "name": "Sebastian Raschka",
+      "from": "follow-builders 扩展包"
+    },
+    {
+      "handle": "sh_reya",
+      "name": "Shreya Shankar",
+      "from": "follow-builders 扩展包"
+    },
+    {
+      "handle": "geoffreyhuntley",
+      "name": "Geoffrey Huntley",
+      "from": "follow-builders 扩展包"
+    },
+    {
+      "handle": "mitsuhiko",
+      "name": "Armin Ronacher",
+      "from": "follow-builders 扩展包"
+    },
+    {
+      "handle": "METR_Evals",
+      "name": "METR",
+      "from": "follow-builders 扩展包",
+      "official": true
+    },
+    {
+      "handle": "EpochAIResearch",
+      "name": "Epoch AI",
+      "from": "follow-builders 扩展包",
+      "official": true
+    },
+    {
+      "handle": "OpenAIDevs",
+      "name": "OpenAI Developers",
+      "from": "follow-builders 扩展包",
+      "official": true
+    },
+    {
+      "handle": "huggingface",
+      "name": "Hugging Face",
+      "from": "follow-builders 扩展包",
+      "official": true
+    },
+    {
+      "handle": "GoogleDeepMind",
+      "name": "Google DeepMind",
+      "from": "follow-builders 扩展包",
+      "official": true
+    },
+    {
+      "handle": "runwayml",
+      "name": "Runway",
+      "from": "follow-builders 扩展包",
+      "official": true
+    },
+    {
+      "handle": "kyutai_labs",
+      "name": "Kyutai Labs",
+      "from": "follow-builders 扩展包",
+      "official": true
+    },
+    {
+      "handle": "opengvlab",
+      "name": "OpenGVLab",
+      "from": "follow-builders 扩展包",
+      "official": true
+    },
+    {
+      "handle": "karpathy",
+      "name": "Andrej Karpathy",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "swyx",
+      "name": "Swyx",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "joshwoodward",
+      "name": "Josh Woodward",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "bcherny",
+      "name": "Boris Cherny",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "thsottiaux",
+      "name": "Thibault Sottiaux",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "petergyang",
+      "name": "Peter Yang",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "thenanyu",
+      "name": "Nan Yu",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "realmadhuguru",
+      "name": "Madhu Guru",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "AmandaAskell",
+      "name": "Amanda Askell",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "_catwu",
+      "name": "Cat Wu",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "trq212",
+      "name": "Thariq",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "GoogleLabs",
+      "name": "Google Labs",
+      "from": "follow-builders 默认名单",
+      "official": true
+    },
+    {
+      "handle": "amasad",
+      "name": "Amjad Masad",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "rauchg",
+      "name": "Guillermo Rauch",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "alexalbert__",
+      "name": "Alex Albert",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "levie",
+      "name": "Aaron Levie",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "ryolu_",
+      "name": "Ryo Lu",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "garrytan",
+      "name": "Garry Tan",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "mattturck",
+      "name": "Matt Turck",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "zarazhangrui",
+      "name": "Zara Zhang",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "nikunj",
+      "name": "Nikunj Kothari",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "steipete",
+      "name": "Peter Steinberger",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "danshipper",
+      "name": "Dan Shipper",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "adityaag",
+      "name": "Aditya Agarwal",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "sama",
+      "name": "Sam Altman",
+      "from": "follow-builders 默认名单"
+    },
+    {
+      "handle": "claudeai",
+      "name": "Claude",
+      "from": "follow-builders 默认名单",
+      "official": true
+    }
+  ]
+}

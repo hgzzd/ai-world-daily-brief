@@ -1,0 +1,14 @@
+{
+  "_说明": "比例：sections 是 AI 和世界各占全部快讯的百分比；buckets 是每块占所在板块的百分比（每个板块加起来是 100）。每周一由周报任务按反馈微调，每块每周最多变 5 个百分点。",
+  "sections": {"ai": 60, "world": 40},
+  "daily_items": 20,
+  "wildcards_per_day": 2,
+  "buckets": {
+    "ai_models": 25, "ai_agents": 20, "ai_research": 15, "ai_compute": 10,
+    "ai_industry": 10, "ai_policy": 10, "ai_china": 10,
+    "w_geo": 25, "w_econ": 20, "w_science": 20, "w_ideas": 15,
+    "w_foresight": 10, "w_breaking": 10
+  },
+  "updated_at": "2026-12-14",
+  "updated_by": "初始规划"
+}
