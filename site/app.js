@@ -146,9 +146,21 @@ function itemView(it, date, headline = false) {
     it.quote && el("p", { class: "quote" }, "原文：", el("q", { text: it.quote }),
       it.quote_from && !/^https?:/.test(it.quote_from) ? `（${it.quote_from}）` : null),
     (it.pirs || []).length > 0 && el("p", { class: "pirs", text: "回答的关注问题：" + it.pirs.map(q => `${q.id} ${q.q}`).join("；") }),
+    whyPicked(it.rank),
     sourcesList(it.sources));
   head.addEventListener("click", () => toggle(head, body));
   return el("article", { class: "item" + (headline ? " headline" : "") }, head, body, feedbackView(it, date));
+}
+function whyPicked(r) {
+  if (!r || !r.dims) return null;  // 旧简报没有评分明细
+  const fb = r.feedback ? `，你的反馈 ${r.feedback > 0 ? "+" : ""}${(r.total - r.raw).toFixed(2)}` : "";
+  return el("details", { class: "why-picked" },
+    el("summary", {}, `为什么入选：${r.role}，总分 ${r.total.toFixed(2)} / 5`),
+    el("p", { class: "meta-s", text: `按"${r.group_name}"的权重，6 项分（每项 1–5）加权平均${fb}。可信度 ${r.credibility} / 5，只当门槛：1 分不选，3 分以上才能当要闻。` }),
+    el("table", { class: "dims" },
+      el("thead", {}, el("tr", {}, el("th", { text: "项" }), el("th", { text: "得分（1–5）" }), el("th", { text: "权重" }))),
+      el("tbody", {}, r.dims.map(d => el("tr", {},
+        el("td", { text: d.name }), el("td", { text: String(d.score) }), el("td", { text: `${d.weight}%` }))))));
 }
 function deepView(d, date) {
   const bodyId = `b-${d.id}`;
@@ -177,6 +189,7 @@ function statusBanner(st) {
   let msg;
   if (!run) msg = "今天 7 点的简报还没开始生成。多半是 Claude App 没开，或者电脑在睡眠；打开 App 后会自动补跑。";
   else if (run.brief && !run.brief.ok) msg = `今天的简报卡在最后一步（${t(run.brief.at)}）：${(run.brief.errors || [])[0] || "未知错误"}`;
+  else if (run.select && !run.select.ok) msg = `今天的简报卡在挑选这一步（${t(run.select.at)}）：${(run.select.errors || [])[0] || "未知错误"}`;
   else if (run.fetch) msg = `今天 ${t(run.fetch.at)} 抓完了 ${run.fetch.items} 条候选，简报还没写完：可能还在写，也可能中途停了。`;
   else return null;
   return el("div", { class: "banner", role: "status" }, msg);
@@ -192,13 +205,17 @@ function judgmentsToday(ups) {
 }
 function cutList(cut) {
   if (!cut || !cut.length) return null;
+  const scored = cut[0].total !== undefined;  // 新版：评过分但没入选；旧版：脚本粗分最高的候选
   return el("details", { class: "drawer cut" },
-    el("summary", {}, el("span", { class: "name", text: "没选上的候选" }),
-      el("span", { class: "note", text: `粗分最高的 ${cut.length} 条，抽查有没有漏掉大事` })),
+    el("summary", {}, el("span", { class: "name", text: "没选上的" }),
+      el("span", { class: "note", text: scored
+        ? `评过分但没入选的 ${cut.length} 个事件，按总分（满分 5）排，抽查有没有漏掉大事`
+        : `粗分最高的 ${cut.length} 条，抽查有没有漏掉大事` })),
     el("ul", { class: "sources" }, cut.map(c => {
       const u = safeUrl(c.url);
-      return el("li", {}, u ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, c.title) : c.title,
-        ` · ${c.source}`, c.cluster_size > 1 ? ` · ${c.cluster_size} 家报道` : null);
+      const t = u ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, c.title) : c.title;
+      if (scored) return el("li", {}, t, ` · ${c.bucket_name} · 总分 ${c.total.toFixed(2)} · ${c.why_not}`);
+      return el("li", {}, t, ` · ${c.source}`, c.cluster_size > 1 ? ` · ${c.cluster_size} 家报道` : null);
     })));
 }
 async function renderDaily(date) {

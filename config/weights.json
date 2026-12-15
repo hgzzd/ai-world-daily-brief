@@ -27,5 +27,30 @@
     "cut": false,
     "focus_max": 150,
     "_说明": "候选预筛。cut=false：全部候选给模型全文，只排序和标必看；cut=true：粗分前 focus_max 条给全文、其余只给标题。打开前先看周报里的预筛命中率。"
+  },
+  "selection": {
+    "_说明": "scripts/select.py 用：模型给事件打 6 项分（1–5），按事件所在领域组的权重加权成总分（满分 5），再加 feedback_step × feedback（-1/0/1）。每组权重加起来是 100。可信度不算分，只当门槛：1 分不选，低于 headline_min_credibility 不能当要闻。",
+    "groups": {
+      "ai_frontier": {"name": "AI 前沿", "buckets": ["ai_models", "ai_research"],
+        "weights": {"breakthrough": 30, "depth": 20, "quality": 20, "impact": 15, "durability": 5, "fit": 10}},
+      "ai_applied": {"name": "AI 应用与产业", "buckets": ["ai_agents", "ai_compute", "ai_industry", "ai_policy", "ai_china"],
+        "weights": {"breakthrough": 15, "depth": 25, "quality": 20, "impact": 20, "durability": 10, "fit": 10}},
+      "world_frontier": {"name": "世界·前沿", "buckets": ["w_science", "w_ideas"],
+        "weights": {"breakthrough": 25, "depth": 25, "quality": 20, "impact": 10, "durability": 10, "fit": 10}},
+      "world_affairs": {"name": "世界·形势", "buckets": ["w_geo", "w_econ"],
+        "weights": {"breakthrough": 5, "depth": 15, "quality": 15, "impact": 30, "durability": 20, "fit": 15}},
+      "world_alert": {"name": "突发与前瞻", "buckets": ["w_breaking", "w_foresight"],
+        "weights": {"breakthrough": 10, "depth": 5, "quality": 20, "impact": 40, "durability": 15, "fit": 10}}
+    },
+    "min_total": 3.0,
+    "headline_min_credibility": 3,
+    "feedback_step": 0.25,
+    "wildcard_max": 2,
+    "wildcard_min_total": 3.5,
+    "wildcard_min_impact": 4,
+    "wildcard_banned_buckets": ["w_breaking"],
+    "min_events": 25,
+    "max_events": 50,
+    "min_per_bucket": 3
   }
 }

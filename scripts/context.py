@@ -77,19 +77,22 @@ def daily():
     w = load_json(WEIGHTS, {})
     total = w.get("daily_items", 20)
     out = [f"# 今天：{date}（星期{WEEKDAYS[t.weekday()]}），达拉斯时间 {t:%H:%M}", ""]
-    out.append(f"## 比例目标（全部 {total} 条快讯，含 3 条要闻）")
+    sel = w.get("selection") or {}
+    out.append(f"## 各块比例（选哪几条由 pick.py 按比例和总分决定，你只管打分）")
+    out.append(f"全部约 {total} 条（含 3 条要闻）。打分清单每块至少 {sel.get('min_per_bucket', 3)} 个事件"
+               f"（候选里有的话），一共 35–50 个；比例高的块多挑几个。")
     for sec, name in (("ai", "AI"), ("world", "世界")):
         n = total * w["sections"][sec] / 100
         out.append(f"- {name} 占 {w['sections'][sec]}%，约 {n:.0f} 条：")
-        for b, (s, bn) in BUCKETS.items():
-            if s == sec:
+        for b, (s_, bn) in BUCKETS.items():
+            if s_ == sec:
                 pct = w["buckets"][b]
                 out.append(f"  - {bn}（{b}）{pct}% ≈ {n * pct / 100:.1f} 条")
-    out.append(f"- 其中固定 {w.get('wildcards_per_day', 2)} 条标为破圈（wildcard）。")
+    out.append(f"- 破圈最多 {sel.get('wildcard_max', 2)} 条，按任务说明里的定义标 wildcard；没有合格的就一个都不标。")
     pirs = load_pirs()
     if pirs:
         out += ["", "## 关注问题（PIR）和当前判断",
-                "用户要持续回答的问题。挑选时优先选能回答这些问题的事件；草稿里每条的 pirs 写它回答了哪几个编号。",
+                "用户要持续回答的问题。打分时\"贴合\"一项看事件跟这些问题的关系；pirs 只写最主要的 1–2 个编号。",
                 "每个问题下面是目前的判断。今天的事改变了哪个判断（或者够写第一版了），按任务说明里的"
                 "\"判断更新\"写进草稿的 assessments。"]
         out += judgments_block(pirs)

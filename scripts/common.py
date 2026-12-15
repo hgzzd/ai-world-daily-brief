@@ -31,6 +31,11 @@ RUN_STATUS = DATA / "run_status.json"        # 今天跑到哪一步、有没有
 SOURCE_HISTORY = DATA / "source_history.jsonl"  # 每次抓取每个信源的结果，周报算信源健康
 VALIDATION = DATA / "validation"             # 外部验证用的参照（维基百科时事）
 
+# 模型给每个事件打的 6 项分（1–5），按领域组加权成总分；可信度单独打，只当门槛
+SCORE_DIMS = {"breakthrough": "突破", "depth": "深度", "quality": "质量",
+              "impact": "影响", "durability": "持续", "fit": "贴合"}
+CREDIBILITY = "credibility"
+
 # 估计性用语：判断只能用这 5 个词
 WEP = {"几乎肯定": "90% 以上", "很可能": "70–90%", "可能": "30–70%", "不太可能": "10–30%", "几乎不可能": "10% 以下"}
 

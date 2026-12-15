@@ -148,3 +148,9 @@ details.drawer details.drawer > summary .name { font-size: 16px; }
 .judg-today .q { font-size: 13px; color: var(--faint); }
 .judg-today .prev, .judg-today .because { font-size: 13px; color: var(--muted); }
 details.cut { margin-top: 28px; }
+details.why-picked { margin: .6rem 0; font-size: 15px; }
+details.why-picked summary { cursor: pointer; color: var(--muted); }
+details.why-picked .meta-s { margin: .4rem 0; }
+table.dims { border-collapse: collapse; margin: .2rem 0 .4rem; }
+table.dims th, table.dims td { padding: .15rem .8rem .15rem 0; text-align: left; font-weight: normal; }
+table.dims th { color: var(--muted); border-bottom: 1px solid var(--rule); }
