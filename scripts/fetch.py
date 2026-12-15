@@ -229,6 +229,25 @@ def clean_text(s: str | None, limit: int | None = None) -> str:
     return s
 
 
+# 汇总类网站：条目链接指向它自己的页面，原文链接在描述里（第一个外部链接）
+AGGREGATOR_HOSTS = {"www.techmeme.com", "techmeme.com"}
+HREF_RE = re.compile(r'href\s*=\s*["\']([^"\']+)["\']', re.I)
+
+
+def original_link(link: str, desc: str) -> str:
+    """汇总条目的原文链接；不是汇总条目或找不到就返回空串。"""
+    if urllib.parse.urlparse(link).netloc.lower() not in AGGREGATOR_HOSTS:
+        return ""
+    for href in HREF_RE.findall(desc or ""):
+        href = html.unescape(href).strip()
+        u = urllib.parse.urlparse(href)
+        host = u.netloc.lower()
+        # 跳过出版方首页（只有域名、没有具体文章路径的链接）
+        if href.startswith("http") and host and host not in AGGREGATOR_HOSTS and u.path.strip("/"):
+            return href
+    return ""
+
+
 def parse_feed(data: bytes, naive_tz: dt.tzinfo = dt.timezone.utc) -> list[dict]:
     root = parse_xml(data)
     out = []
@@ -271,14 +290,18 @@ def parse_feed(data: bytes, naive_tz: dt.tzinfo = dt.timezone.utc) -> list[dict]
             if pub:
                 break
         summary_src = d.get("summary_raw") or d.get("content_raw") or ""
+        extra = ({"publisher": d.get("publisher", ""), "publisher_url": d["publisher_url"]}
+                 if d.get("publisher_url") else {})
+        orig = original_link(link, summary_src)
+        if orig:
+            extra["original_url"] = orig
         out.append({
             "title": d.get("title") or "",
             "link": link.strip(),
             "summary": summary_src,
             "published": pub,
             "raw": (d.get("summary_raw") or "") + " " + (d.get("content_raw") or "") + " " + link,
-            "extra": ({"publisher": d.get("publisher", ""), "publisher_url": d["publisher_url"]}
-                      if d.get("publisher_url") else {}),
+            "extra": extra,
         })
     return out
 

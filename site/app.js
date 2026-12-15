@@ -174,6 +174,69 @@ function deepView(d, date) {
       el("span", { class: "chip", text: sourceSummary(d.sources) })),
     el("h3", { text: d.title }), el("p", { class: "summary", text: d.summary }), btn, body, feedbackView(d, date));
 }
+// ---------- 新版日报：结论先行 + 按类型的卡片 ----------
+function originLine(o) {
+  if (!o) return "没读到原文，以上来自候选摘要";
+  return [o.label, o.lang === "zh" ? "中文" : "英文", `约 ${o.minutes} 分钟`,
+    o.paywall ? "可能要付费" : null, o.partial ? "只抓到开头" : null].filter(Boolean).join(" · ");
+}
+function goLink(it) {
+  const u = safeUrl(it.original ? it.original.url : (it.sources[0] || {}).url);
+  if (!u) return null;
+  return el("a", { class: "go", href: u, target: "_blank", rel: "noopener noreferrer" }, it.original ? "读原文 →" : "看来源 →");
+}
+function blufView(b) {
+  if (!b.bluf || !b.bluf.length) return null;
+  const ups = b.assessment_updates || [];
+  const changes = ups.map(u => u.prev_wep ? `${u.pir} ${u.prev_wep} → ${u.wep}` : `${u.pir} 新判断：${u.wep}`);
+  return el("section", { class: "bluf", "aria-label": "今天的结论" },
+    el("div", { class: "bluf-h", text: "今天的结论" }),
+    el("ol", {}, b.bluf.map(x => el("li", { text: x }))),
+    changes.length ? el("p", { class: "bluf-j" }, "判断变化：", changes.join("；"), "（详情见下方\"今天改变的判断\"）") : null);
+}
+function cardView(it, date, headline = false) {
+  const o = it.original;
+  const shownQuote = (it.kind === "opinion" || it.kind === "event") && it.quote;
+  const more = el("details", { class: "card-more" },
+    el("summary", { text: `更多：${it.sources.length} 个来源${shownQuote ? "" : "、原文引句"}、为什么入选` }),
+    !shownQuote && it.quote ? el("p", { class: "quote" }, "原文：", el("q", { text: it.quote })) : null,
+    sourcesList(it.sources),
+    whyPicked(it.rank));
+  return el("article", { class: "card" + (headline ? " headline" : "") },
+    el("div", { class: "tagline" },
+      el("span", { class: "kind", text: it.kind_name }),
+      el("span", { text: it.bucket_name }),
+      el("span", { class: "via", text: o ? o.source : sourceSummary(it.sources) }),
+      it.unverified && el("span", { class: "chip warn", text: "未证实" }),
+      it.wildcard && el("span", { class: "chip wild", text: "破圈" })),
+    el("h3", { text: it.title }),
+    it.original_title && el("p", { class: "orig-t", text: it.original_title }),
+    it.kind === "opinion" && it.author && el("p", { class: "author", text: `作者：${it.author}` }),
+    it.metrics.length > 0 && el("div", { class: "metrics" }, it.metrics.map(m => el("div", { class: "metric" },
+      el("span", { class: "ml", text: m.label }), el("b", { text: m.value }), m.note && el("span", { class: "mn", text: m.note })))),
+    it.points.length > 0 && el("ul", { class: "points" }, it.points.map(x => el("li", { text: x }))),
+    shownQuote && el("p", { class: "quote" }, el("q", { text: it.quote }),
+      it.quote_from && !/^https?:/.test(it.quote_from) ? ` —— ${it.quote_from}` : null),
+    it.pirs.length > 0 && el("p", { class: "pir", text: `对应 ${it.pirs.map(q => `${q.id}：${q.q}`).join("；")}` }),
+    el("div", { class: "card-foot" },
+      el("span", { class: "origin" }, originLine(o), it.more ? el("span", { class: "more-t", text: ` · 原文里还有：${it.more}` }) : null),
+      goLink(it)),
+    more,
+    feedbackView(it, date));
+}
+function guideView(d, date) {
+  const o = d.original;
+  const u = o && safeUrl(o.url);
+  return el("article", { class: "guide" },
+    el("div", { class: "tagline" }, el("span", { class: "kind", text: "导读" }), el("span", { text: d.bucket_name }),
+      o && el("span", { class: "via", text: `${o.source} · ${originLine(o)}` })),
+    el("h3", { text: d.title }),
+    el("p", { class: "concl", text: d.conclusion }),
+    el("ol", { class: "points" }, d.points.map(x => el("li", { text: x }))),
+    el("p", { class: "best" }, el("b", { text: "最值得看：" }), d.best_part),
+    u && el("a", { class: "go", href: u, target: "_blank", rel: "noopener noreferrer" }, "读原文 →"),
+    feedbackView(d, date));
+}
 function statusBanner(st) {
   if (!st || !st.today) return null;
   const run = st.run && st.run.date === st.today ? st.run : null;
@@ -245,6 +308,21 @@ async function renderDaily(date) {
   });
   const all = [...b.headlines, ...b.ai, ...b.world];
   const ps = s.prescreen || {};
+  const footer = el("p", { class: "meta" }, el("span", { text: `生成于 ${new Date(b.generated_at).toLocaleString("zh-CN", { hour12: false })}${b.model ? "，由 " + b.model + " 写作" : ""}。${s.zh_items !== undefined ? `中文来源的条目 ${s.zh_items} 条。` : ""}${ps.picked ? `选用的 ${ps.picked} 条候选里，${ps.in_focus} 条在预筛前 150 条里。` : ""}` }));
+  if (b.bluf) {  // 新版式：结论先行 + 按类型的卡片 + 导读
+    return show(
+      date === state.dates[0] ? statusBanner(st) : null,
+      el("div", { class: "dateline" }, prev, el("div", { class: "when", text: fmtDate(date) }), pick, next),
+      el("div", { class: "meta" }, el("p", { text: `从 ${s.sources_ok ?? "?"} 个信源抓到的 ${s.candidates ?? "?"} 条候选里，选出 ${all.length} 条（AI ${s.ai ?? "?"} 条、世界 ${s.world ?? "?"} 条），其中 ${s.read_items ?? "?"} 条读了原文；另有 ${b.deep_reads.length} 篇导读。` })),
+      blufView(b),
+      sectionHead("要闻", "3 条"), b.headlines.map(it => cardView(it, date, true)),
+      sectionHead("AI", `${b.ai.length} 条 · 按总分排`), b.ai.map(it => cardView(it, date)),
+      sectionHead("世界", `${b.world.length} 条 · 按总分排`), b.world.map(it => cardView(it, date)),
+      sectionHead("导读", `${b.deep_reads.length} 篇 · 今天最值得读的原文`), b.deep_reads.map(d => guideView(d, date)),
+      judgmentsToday(b.assessment_updates),
+      cutList(b.cut),
+      footer);
+  }
   show(
     date === state.dates[0] ? statusBanner(st) : null,
     el("div", { class: "dateline" }, prev, el("div", { class: "when", text: fmtDate(date) }), pick, next),
@@ -257,7 +335,7 @@ async function renderDaily(date) {
     sectionHead("世界快讯", `${b.world.length} 条`), b.world.map(it => itemView(it, date)),
     sectionHead("今日深读", `${b.deep_reads.length} 篇 · 来龙去脉、各方观点、会影响什么`), b.deep_reads.map(d => deepView(d, date)),
     cutList(b.cut),
-    el("p", { class: "meta" }, el("span", { text: `生成于 ${new Date(b.generated_at).toLocaleString("zh-CN", { hour12: false })}${b.model ? "，由 " + b.model + " 写作" : ""}。中文来源的条目 ${s.zh_items ?? "?"} 条。${ps.picked ? `选用的 ${ps.picked} 条候选里，${ps.in_focus} 条在预筛前 150 条里。` : ""}` })),
+    footer,
   );
 }
 

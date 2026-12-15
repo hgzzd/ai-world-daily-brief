@@ -1,24 +1,37 @@
 #!/usr/bin/env python3
-"""读一篇原文的正文（写深读时用），并记下读过的链接，深读里只能引用读过的链接。
+"""读原文正文，并记下读过的链接：卡片的"原文"和导读只能用读过的链接。
 
-  python3 scripts/fetch_article.py <网址> [--chars 9000]
+  python3 scripts/fetch_article.py <网址> [--chars 9000]     读一篇，打印正文前 N 字
+  python3 scripts/fetch_article.py --picked [--chars 3000]  读今天入选的全部事件的原文（并行），每个打印前 N 字
+
+--picked 时每个事件按这个顺序挑链接，读到正文（≥ 800 字）就停：
+汇总信源里带的原文链接 → 一手 → 独立分析 → 新闻报道。跳过 Google 新闻跳转、Techmeme / HN 页面、X 推文和预测市场
+（推文和市场的内容候选里已经有了）。
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures as cf
 import hashlib
 import html
 import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import ARTICLES, append_jsonl, now, today  # noqa: E402
+from common import (  # noqa: E402
+    ARTICLES, CANDIDATES, DRAFTS, append_jsonl, is_paywalled, load_json, now, today,
+)
 from fetch import get  # noqa: E402
 
 SKIP = {"script", "style", "nav", "footer", "header", "aside", "form", "noscript", "svg", "figure", "button"}
 KEEP = {"p", "h1", "h2", "h3", "li", "blockquote", "pre"}
+FULL_CHARS = 800  # 正文少于这么多字，多半是付费墙或没抓全
+TYPE_RANK = {"一手": 0, "独立分析": 1, "精选": 2, "前瞻": 3, "社媒": 4}
+SKIP_HOSTS = ("news.google.com", "techmeme.com", "news.ycombinator.com", "x.com", "twitter.com",
+              "polymarket.com", "tldr.tech")
 
 
 class Extract(HTMLParser):
@@ -64,36 +77,130 @@ class Extract(HTMLParser):
             self.cur.append(data)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("url")
-    ap.add_argument("--chars", type=int, default=9000)
-    a = ap.parse_args()
-    if not re.match(r"^https?://", a.url):
-        sys.exit("只接受 http/https 网址")
-    if re.match(r"^https?://news\.google\.com/", a.url):
-        sys.exit("这是 Google 新闻的跳转链接，读不到原文。改用同一事件里其他来源的链接；"
-                 "没有其他来源，就只用候选里的标题和摘要，别读原文。")
-    try:
-        raw = get(a.url, timeout=25)
-    except Exception as e:  # noqa: BLE001
-        sys.exit(f"读不到：{type(e).__name__}: {e}")
-    text = raw.decode("utf-8", errors="replace")
+def reading_minutes(body: str) -> tuple[int, str]:
+    """估计阅读时长和语言：中文每分钟 500 字，英文每分钟 230 词。"""
+    cjk = len(re.findall(r"[一-鿿]", body))
+    words = len(re.findall(r"[A-Za-z0-9'’]+", body))
+    return max(1, round(cjk / 500 + words / 230)), ("zh" if cjk > words else "en")
+
+
+def read(url: str, date: str) -> dict:
+    """读一篇原文，存下正文。返回 {url, title, body, chars, minutes, lang, partial, paywall, file}；读不到抛异常。"""
+    if not re.match(r"^https?://", url):
+        raise ValueError("只接受 http/https 网址")
+    if re.match(r"^https?://news\.google\.com/", url):
+        raise ValueError("这是 Google 新闻的跳转链接，读不到原文。改用同一事件里其他来源的链接")
+    raw = get(url, timeout=25)
     p = Extract()
-    p.feed(text)
+    p.feed(raw.decode("utf-8", errors="replace"))
     paras = p.art if sum(map(len, p.art)) > 600 else p.all
     body = "\n\n".join(paras)
     title = html.unescape(p.title).strip()
-    # 存下正文：build_brief.py 核对引句时要用
-    folder = ARTICLES / today()
+    folder = ARTICLES / date
     folder.mkdir(parents=True, exist_ok=True)
-    fname = hashlib.sha1(a.url.encode("utf-8")).hexdigest()[:16] + ".txt"
+    fname = hashlib.sha1(url.encode("utf-8")).hexdigest()[:16] + ".txt"
     (folder / fname).write_text(f"{title}\n\n{body}"[:60000], encoding="utf-8")
-    append_jsonl(ARTICLES / f"{today()}.jsonl", {"at": now().isoformat(timespec="seconds"),
-                                                  "url": a.url, "title": title, "chars": len(body),
-                                                  "file": f"{today()}/{fname}"})
-    print(f"# {title}\n{a.url}\n正文 {len(body)} 字{'（可能有付费墙或抓不全）' if len(body) < 800 else ''}\n")
-    print(body[: a.chars])
+    minutes, lang = reading_minutes(body)
+    return {"url": url, "title": title, "body": body, "chars": len(body), "minutes": minutes, "lang": lang,
+            "partial": len(body) < FULL_CHARS, "paywall": is_paywalled(url), "file": f"{date}/{fname}"}
+
+
+def record(r: dict, date: str, event: str | None = None) -> None:
+    row = {k: r[k] for k in ("url", "title", "chars", "minutes", "lang", "partial", "paywall", "file")}
+    if event:
+        row["event"] = event
+    append_jsonl(ARTICLES / f"{date}.jsonl", dict(at=now().isoformat(timespec="seconds"), **row))
+
+
+def note(r: dict) -> str:
+    bits = [f"正文 {r['chars']} 字", f"约 {r['minutes']} 分钟"]
+    if r["paywall"]:
+        bits.append("付费网站")
+    if r["partial"]:
+        bits.append("可能只抓到开头")
+    return "，".join(bits)
+
+
+def candidate_urls(ids: list[str], by_id: dict) -> list[str]:
+    """一个事件可以当原文的链接，按优先级排好。"""
+    cands = [by_id[c] for c in ids if c in by_id]
+    urls = [(c.get("extra") or {}).get("original_url") for c in cands]
+    for c in sorted(cands, key=lambda c: TYPE_RANK.get(c["type"], 5)):
+        urls.append(c["link"])
+    out = []
+    for u in urls:
+        host = urlparse(u or "").netloc.lower()
+        if u and u not in out and not any(host == h or host.endswith("." + h) for h in SKIP_HOSTS):
+            out.append(u)
+    return out
+
+
+def read_event(key: str, urls: list[str], date: str) -> tuple[str, dict | None, list[str]]:
+    tried, best = [], None
+    for u in urls[:3]:
+        try:
+            r = read(u, date)
+        except Exception as e:  # noqa: BLE001
+            tried.append(f"{u}（{type(e).__name__}）")
+            continue
+        tried.append(u)
+        if best is None or r["chars"] > best["chars"]:
+            best = r
+        if not r["partial"]:
+            break
+    return key, best, tried
+
+
+def picked_mode(date: str, chars: int) -> None:
+    picked = load_json(DRAFTS / f"{date}.picked.json")
+    scores = load_json(DRAFTS / f"{date}.scores.json")
+    cand = load_json(CANDIDATES / f"{date}.json")
+    if not picked or not scores or not cand:
+        sys.exit("错误：先要有打分清单、入选清单（运行 pick.py）和候选清单")
+    by_id = {c["id"]: c for c in cand["items"]}
+    events = {e["key"]: e for e in scores["events"]}
+    keys = picked["headlines"] + picked["ai"] + picked["world"]
+    jobs = {k: candidate_urls(events[k]["ids"], by_id) for k in keys}
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        results = {k: (r, tried) for k, r, tried in ex.map(lambda k: read_event(k, jobs[k], date), keys)}
+    ok = 0
+    for k in keys:
+        r, tried = results[k]
+        label = picked["events"][k]["label"]
+        print(f"\n## {k} {label}")
+        if not jobs[k]:
+            print("没有可读的原文链接（只有推文、预测市场或跳转链接），用候选摘要写。")
+            continue
+        if not r:
+            print("没读到原文，用候选摘要写。试过：" + "；".join(tried))
+            continue
+        record(r, date, k)
+        ok += not r["partial"]
+        print(f"原文：{r['url']}（{note(r)}）")
+        print(f"标题：{r['title']}")
+        print(r["body"][:chars])
+    print(f"\n完成：{len(keys)} 个事件，{ok} 个读到了完整正文。卡片的 read_url 写上面\"原文：\"后面的网址。")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("url", nargs="?")
+    ap.add_argument("--picked", action="store_true", help="读今天入选的全部事件的原文")
+    ap.add_argument("--date", default=None)
+    ap.add_argument("--chars", type=int, default=None)
+    a = ap.parse_args()
+    date = a.date or today()
+    if a.picked:
+        return picked_mode(date, a.chars or 3000)
+    if not a.url:
+        sys.exit("用法：fetch_article.py <网址> 或 fetch_article.py --picked")
+    try:
+        r = read(a.url, date)
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"读不到：{e}")
+    record(r, date)
+    print(f"# {r['title']}\n{a.url}\n{note(r)}\n")
+    print(r["body"][: a.chars or 9000])
 
 
 if __name__ == "__main__":

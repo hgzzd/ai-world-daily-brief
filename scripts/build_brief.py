@@ -3,8 +3,10 @@
 
   python3 scripts/build_brief.py [日期]      默认今天；读 data/drafts/<日期>.json，写 data/briefs/<日期>.json
 
-先要有 scripts/pick.py 选好的入选清单（data/drafts/<日期>.picked.json）。草稿里每条只写事件 key 和文字；
-候选编号、块、分数、关注问题、破圈都从打分清单带入，链接、信源名、来源类型从候选清单里填，避免编错。
+先要有 scripts/pick.py 选好的入选清单（data/drafts/<日期>.picked.json）。草稿里每条只写事件 key、卡片类型和内容；
+候选编号、块、分数、关注问题、破圈从打分清单带入，链接、信源名、来源类型从候选清单里填，
+原文的阅读时长、是否付费从 fetch_article.py 的记录里填，避免编错。
+数字块的 evidence 和引句都要能在候选或读过的原文里逐字找到。
 校验不过时打印"错误"并以非 0 退出，改完草稿再跑一次。
 """
 from __future__ import annotations
@@ -20,7 +22,12 @@ from common import (  # noqa: E402
     load_json, load_pirs, now, read_jsonl, save_json, set_run_status, today,
 )
 
-DEEP_HEADINGS = ("来龙去脉", "各方观点", "会影响什么")
+KINDS = {"release": "产品发布", "research": "研究", "data": "数据", "policy": "政策规则",
+         "event": "事件", "opinion": "观点长文", "market": "预测市场"}
+FLUFF = ("值得关注", "有待观察", "意义重大", "引发关注", "影响深远", "不容忽视", "拭目以待", "备受关注",
+         "具有重要意义", "令人瞩目")
+ORIGINAL_LABEL = {"一手": "一手来源", "独立分析": "分析长文", "精选": "新闻报道", "社媒": "帖子", "前瞻": "预测市场"}
+ORIGINAL_KINDS = ("官方发布", "新闻报道", "分析长文", "论文", "法规原文", "数据发布", "帖子")  # 模型可以用 original_kind 指定
 CUT_LIST = 15  # 落选清单留几条（评过分的事件）
 UNSCORED_LIST = 5  # 再加几条没进打分清单的候选
 ROLE_NAME = {"headline": "要闻", "wildcard": "破圈", "regular": "快讯"}
@@ -64,6 +71,26 @@ def main():
         if f and f.is_file():
             read_texts.append((r["url"], norm(f.read_text("utf-8", errors="replace"))))
 
+    read_info = {}  # 网址 → fetch_article.py 记下的阅读时长、语言、是否付费、是否抓全
+    for r in read_rows:
+        info = dict(r)
+        if "minutes" not in info:  # 旧记录没有阅读时长，按字数粗估
+            info.update(minutes=max(1, round(r.get("chars", 0) / 1300)), partial=r.get("chars", 0) < 800,
+                        paywall=False, lang="en")
+        read_info[r["url"]] = info
+
+    def find_text(s, ids):
+        """s 能在这些候选（标题、摘要）或今天读过的原文里原样找到，就返回出处，否则返回空串。"""
+        ns = norm(s)
+        for cid in ids:
+            c = by_id.get(cid)
+            if c and ns in norm(c["title"] + " " + c["summary"]):
+                return c["source"]
+        for url, t in read_texts:
+            if ns in t:
+                return url
+        return ""
+
     def check_quote(raw, ids, where):
         """引句必须能在这条引用的候选（标题、摘要）或今天读过的原文里原样找到。"""
         q = (raw.get("quote") or "").strip().strip('"“”「」『』\'')
@@ -72,16 +99,10 @@ def main():
             return "", ""
         if not 6 <= len(q) <= 220:
             errors.append(f"{where}：quote {len(q)} 字，要在 6–220 字之间")
-        nq = norm(q)
-        for cid in ids:
-            c = by_id.get(cid)
-            if c and nq in norm(c["title"] + " " + c["summary"]):
-                return q, c["source"]
-        for url, t in read_texts:
-            if nq in t:
-                return q, url
-        errors.append(f"{where}：引句「{q[:40]}」在它引用的候选和今天读过的原文里都找不到，要原样摘录，不能改写或翻译")
-        return q, ""
+        found = find_text(q, ids)
+        if not found:
+            errors.append(f"{where}：引句「{q[:40]}」在它引用的候选和今天读过的原文里都找不到，要原样摘录，不能改写或翻译")
+        return q, found
 
     def src_list(ids, where):
         out, seen_links = [], set()
@@ -105,31 +126,135 @@ def main():
         return out
 
     def text(v, where, field, lo, hi, hard):
-        s = (v or "").strip()
+        s = (v or "").strip() if isinstance(v, str) else ""
         if not s:
             errors.append(f"{where}：缺 {field}")
         elif len(s) > hard:
             errors.append(f"{where}：{field} 太长（{len(s)} 字，上限 {hard}）")
         elif len(s) > hi or len(s) < lo:
             warns.append(f"{where}：{field} {len(s)} 字，建议 {lo}–{hi} 字")
+        for w in FLUFF:
+            if w in s:
+                errors.append(f"{where}：{field}里有空话「{w}」，换成具体的事实或数字")
         return s
+
+    def text_list(v, where, field, lo_n, hi_n, hard):
+        items = v if isinstance(v, list) else []
+        if not lo_n <= len(items) <= hi_n:
+            errors.append(f"{where}：{field} 要 {lo_n}–{hi_n} 条，现在 {len(items)} 条")
+        return [text(x, where, f"{field}第{i}条", 6, 60, hard) for i, x in enumerate(items[:hi_n], 1)]
+
+    def source_of(url, ids):
+        """原文网址对应的候选（链接相同，或汇总信源里带的原文链接相同）。"""
+        for cid in ids:
+            c = by_id.get(cid) or {}
+            if url and url in (c.get("link"), (c.get("extra") or {}).get("original_url")):
+                return c
+        return None
+
+    def original_info(url, ids, where, kind_override=None):
+        """原文行：类型、语言、阅读时长、是否付费、是否抓全。没读过原文返回 None。"""
+        if not url:
+            return None
+        info = read_info.get(url)
+        if not info:
+            errors.append(f"{where}：read_url {url} 没用 fetch_article.py 读过，不能当原文")
+            return None
+        c = source_of(url, ids)
+        host = url.split("/")[2] if "//" in url else ""
+        via_aggregator = bool(c) and c.get("link") != url  # 原文链接是从 Techmeme 这类汇总里取出来的
+        if kind_override:
+            if kind_override not in ORIGINAL_KINDS:
+                errors.append(f"{where}：original_kind 只能是 {'、'.join(ORIGINAL_KINDS)}")
+            label = kind_override
+        elif "federalregister.gov" in host:
+            label = "法规原文"
+        elif any(h in host for h in ("arxiv.org", "openreview.net")) or "huggingface.co/papers" in url:
+            label = "论文"
+        elif via_aggregator:
+            label = "原文"
+        else:
+            label = ORIGINAL_LABEL.get((c or {}).get("type"), "原文")
+        source = (c or {}).get("source") or host
+        if via_aggregator:  # Techmeme 标题末尾括号里是出处，如 "…(Anthropic)"
+            m = re.search(r"\(([^()]{2,40})\)\s*$", c.get("title") or "")
+            source = m.group(1) if m else host.removeprefix("www.")
+        return {"url": url, "label": label, "lang": info.get("lang", "en"), "minutes": info.get("minutes", 1),
+                "paywall": bool(info.get("paywall")), "partial": bool(info.get("partial")), "source": source}
+
+    def market_metrics(ids, where):
+        for cid in ids:
+            c = by_id.get(cid) or {}
+            ex = c.get("extra") or {}
+            if "prob" in ex and "change_24h" in ex:
+                p1, ch = ex["prob"] * 100, ex["change_24h"] * 100
+                vol = ex.get("volume_24h") or 0
+                return [{"label": "市场认为的概率", "value": f"{p1 - ch:.0f}% → {p1:.0f}%"},
+                        {"label": "一天变化", "value": f"{ch:+.0f} 点"},
+                        {"label": "24 小时成交", "value": f"{vol / 10000:.0f} 万美元" if vol < 1e8 else f"{vol / 1e8:.1f} 亿美元",
+                         "note": "偏少，信号弱" if vol < 300000 else ""}]
+        errors.append(f"{where}：预测市场卡片要引用 Polymarket 的候选")
+        return []
+
+    def metric_list(raw, ids, where):
+        out = []
+        ms = raw.get("metrics") or []
+        if not isinstance(ms, list) or len(ms) > 3:
+            errors.append(f"{where}：metrics 最多 3 个")
+            ms = ms[:3] if isinstance(ms, list) else []
+        for i, m in enumerate(ms, 1):
+            w = f"{where} 数字块{i}"
+            label = text(m.get("label"), w, "label", 2, 14, 20)
+            value = text(m.get("value"), w, "value", 1, 18, 24)
+            note_ = (m.get("note") or "").strip()
+            if len(note_) > 24:
+                errors.append(f"{w}：note 太长（{len(note_)} 字，上限 24）")
+            ev_ = (m.get("evidence") or "").strip()
+            if not ev_:
+                errors.append(f"{w}：缺 evidence，要从原文或候选里原样摘一小段，证明这个数字有出处")
+            elif not find_text(ev_, ids):
+                errors.append(f"{w}：evidence「{ev_[:40]}」在候选和读过的原文里都找不到，要原样摘录")
+            out.append({"label": label, "value": value, "note": note_})
+        return out
 
     pir_text = {q["id"]: q["q"] for qs in load_pirs().values() for q in qs}
 
     def build_item(raw, key, where, new_id):
         ev, pi = events[key], pinfo[key]
         b = ev["bucket"]
-        srcs = src_list(ev["ids"], where)
+        ids = ev["ids"]
+        srcs = src_list(ids, where)
         types = {s["type"] for s in srcs}
         cred = ev["scores"][CREDIBILITY]
         # 未证实：模型标的、可信度只有 2、或者只有社媒来源
         unverified = bool(raw.get("unverified") or ev.get("unverified")) or cred <= 2 or (bool(srcs) and types == {"社媒"})
-        quote, quote_from = check_quote(raw, ev["ids"], where)
+        quote, quote_from = check_quote(raw, ids, where)
+        kind = raw.get("kind")
+        if kind not in KINDS:
+            errors.append(f"{where}：kind 只能是 {', '.join(KINDS)}")
+            kind = "event"
+        points = text_list(raw.get("points"), where, "points", 2 if kind == "opinion" else (0 if kind == "market" else 1), 3, 90)
+        metrics = market_metrics(ids, where) if kind == "market" else metric_list(raw, ids, where)
+        if kind == "data" and not metrics:
+            errors.append(f"{where}：数据卡片至少要 1 个数字块")
+        author = ""
+        if kind == "opinion":
+            author = text(raw.get("author"), where, "author（作者是谁）", 4, 30, 40)
+        orig = original_info((raw.get("read_url") or "").strip(), ids, where, raw.get("original_kind"))
+        more = (raw.get("more") or "").strip()
+        if more:
+            if not orig or orig["partial"]:
+                warns.append(f"{where}：没读到完整原文，more（原文里还有）已去掉")
+                more = ""
+            else:
+                more = text(more, where, "more", 6, 40, 60)
+        c0 = (orig and source_of(orig["url"], ids)) or by_id.get(ids[0]) or {}
         return {
             "id": new_id, "event": key, "section": BUCKETS[b][0], "bucket": b, "bucket_name": BUCKETS[b][1],
+            "kind": kind, "kind_name": KINDS[kind],
             "title": text(raw.get("title"), where, "标题", 8, 40, 80),
-            "why": text(raw.get("why"), where, "为什么重要", 10, 60, 120),
-            "detail": text(raw.get("detail"), where, "详情", 40, 220, 400),
+            "original_title": c0.get("title") if c0.get("lang") == "en" else None,
+            "points": points, "metrics": metrics, "author": author, "more": more, "original": orig,
             "unverified": unverified, "wildcard": pi["role"] == "wildcard",
             "scores": ev["scores"], "score": pi["total"],
             "rank": {"role": ROLE_NAME[pi["role"]], "total": pi["total"], "raw": pi["raw"],
@@ -162,33 +287,31 @@ def main():
     n_ai = len(ai) + sum(1 for x in heads if x["section"] == "ai")
     n_wild = sum(1 for x in allq if x["wildcard"])
 
+    bluf = text_list(draft.get("bluf"), "今天的结论", "bluf", 2, 3, 70)
+
+    # 导读：挑 1–2 篇最值得读的原文，告诉用户读什么、读哪部分
     deeps = []
     for i, r in enumerate(draft.get("deep_reads") or [], 1):
-        where = f"深读{i}"
+        where = f"导读{i}"
         b = r.get("bucket")
         if b not in BUCKETS:
             errors.append(f"{where}：bucket「{b}」不对")
-        secs = r.get("sections") or []
-        if [s.get("heading") for s in secs] != list(DEEP_HEADINGS):
-            errors.append(f"{where}：sections 要正好 3 段，标题依次是 {'、'.join(DEEP_HEADINGS)}")
-        for s in secs:
-            text(s.get("body"), where, f"「{s.get('heading')}」正文", 150, 900, 2000)
-        srcs = src_list(r.get("ids"), where)
-        for link in r.get("extra_links") or []:
-            url = (link or {}).get("url", "")
-            if url not in read_urls:
-                errors.append(f"{where}：extra_links 里的 {url} 没用 fetch_article.py 读过，不能引用")
-            elif url not in {s["url"] for s in srcs}:
-                srcs.append({"source_id": "article", "name": (link.get("name") or url)[:80], "url": url,
-                             "type": link.get("type") if link.get("type") in ("一手", "精选", "社媒", "独立分析", "前瞻") else "精选",
-                             "lang": "zh" if link.get("lang") == "zh" else "en", "original_title": None, "published": None})
-        deeps.append({"id": f"d{i}", "bucket": b, "bucket_name": BUCKETS.get(b, ("", ""))[1],
+            b = None
+        url = (r.get("url") or "").strip()
+        ids = r.get("ids") or []
+        orig = original_info(url, ids, where, r.get("original_kind")) if url else None
+        if not url:
+            errors.append(f"{where}：缺 url（要导读的那篇原文，必须用 fetch_article.py 读过）")
+        elif orig and orig["partial"]:
+            errors.append(f"{where}：{url} 只抓到开头，换一篇读到全文的")
+        deeps.append({"id": f"d{i}", "format": "guide", "bucket": b, "bucket_name": BUCKETS.get(b, ("", ""))[1],
                       "title": text(r.get("title"), where, "标题", 8, 40, 80),
-                      "summary": text(r.get("summary"), where, "摘要", 40, 160, 300),
-                      "sections": [{"heading": s.get("heading"), "body": (s.get("body") or "").strip()} for s in secs],
-                      "sources": srcs})
+                      "conclusion": text(r.get("conclusion"), where, "conclusion（一句结论）", 10, 70, 110),
+                      "points": text_list(r.get("points"), where, "points（核心论点）", 3, 5, 110),
+                      "best_part": text(r.get("best_part"), where, "best_part（原文最值得看的部分）", 8, 60, 90),
+                      "original": orig, "sources": src_list(ids, where) if ids else []})
     if not 1 <= len(deeps) <= 2:
-        errors.append(f"深读要 1–2 篇，现在 {len(deeps)} 篇")
+        errors.append(f"导读要 1–2 篇，现在 {len(deeps)} 篇")
 
     # 关注问题的判断更新
     titles = {x["id"]: x["title"] for x in allq + deeps}
@@ -250,15 +373,16 @@ def main():
                   "sources_total": cand["sources_total"], "items": len(allq), "ai": n_ai,
                   "world": len(allq) - n_ai, "wildcards": n_wild, "scored_events": len(events),
                   "pir_items": sum(1 for x in allq if x["pirs"]),
+                  "read_items": sum(1 for x in allq if x["original"] and not x["original"]["partial"]),
                   "prescreen": {"picked": len(picked_c), "in_focus": sum(1 for c in picked_c if c.get("focus")),
                                 "cut_enabled": bool((cand.get("prescreen") or {}).get("cut"))}},
-        "headlines": heads, "ai": ai, "world": world, "deep_reads": deeps,
+        "bluf": bluf, "headlines": heads, "ai": ai, "world": world, "deep_reads": deeps,
         "assessment_updates": updates, "cut": cut,
     }
     save_json(BRIEFS / f"{date}.json", brief)
     set_run_status("brief", {"ok": True, "items": len(allq), "deep_reads": len(deeps), "warns": len(warns)})
     print(f"完成：{BRIEFS / (date + '.json')}，快讯 {len(allq)} 条（AI {n_ai}、世界 {len(allq) - n_ai}、"
-          f"破圈 {n_wild}），深读 {len(deeps)} 篇。网页：http://127.0.0.1:8765/#/d/{date}")
+          f"破圈 {n_wild}；读到原文 {sum(1 for x in allq if x['original'] and not x['original']['partial'])} 条），导读 {len(deeps)} 篇。网页：http://127.0.0.1:8765/#/d/{date}")
 
 
 if __name__ == "__main__":

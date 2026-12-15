@@ -106,17 +106,17 @@ def daily():
         b = load_json(p, {})
         out.append(f"### {p.stem}")
         out += [f"- {it['title']}" for _, it in brief_items(b)]
-        out += [f"- [深读] {d['title']}" for d in b.get("deep_reads", [])]
+        out += [f"- [导读] {d['title']}" for d in b.get("deep_reads", [])]
         if p.stem < (t.date() - dt.timedelta(days=3)).isoformat():
             break
-    # 本周（周一到周日）有没有思想与文化的深读
+    # 本周（周一到周日）有没有思想与文化的导读（旧简报叫深读）
     monday = t.date() - dt.timedelta(days=t.weekday())
     has_ideas = False
     for p in BRIEFS.glob("*.json"):
         if monday.isoformat() <= p.stem < date:
             if any(d.get("bucket") == "w_ideas" for d in load_json(p, {}).get("deep_reads", [])):
                 has_ideas = True
-    out += ["", "## 本周的思想与文化深读",
+    out += ["", "## 本周的思想与文化导读",
             "本周已经有了。" if has_ideas else
             f"本周（{monday} 起）还没有。今天有合适的候选就安排一篇；今天是星期{WEEKDAYS[t.weekday()]}，"
             + ("这周只剩今天了，必须安排。" if t.weekday() == 6 else "周日前必须有一篇。")]
@@ -159,9 +159,10 @@ def weekly(week: str | None):
         out.append(f"### {p.stem}")
         for _, it in brief_items(b):
             n += 1
-            out.append(f"- {it['id']} [{it.get('bucket_name')}] {it['title']} —— {it.get('why', '')}")
+            gist = it.get("why") or "；".join(it.get("points") or [])  # 旧简报有 why，新卡片用要点
+            out.append(f"- {it['id']} [{it.get('bucket_name')}] {it['title']} —— {gist}")
         for d in b.get("deep_reads", []):
-            out.append(f"- {d['id']} [深读·{d.get('bucket_name')}] {d['title']} —— {d.get('summary', '')}")
+            out.append(f"- {d['id']} [导读·{d.get('bucket_name')}] {d['title']} —— {d.get('summary') or d.get('conclusion', '')}")
     if not n:
         out.append("（这一周没有日报）")
     else:

@@ -36,6 +36,18 @@ SCORE_DIMS = {"breakthrough": "突破", "depth": "深度", "quality": "质量",
               "impact": "影响", "durability": "持续", "fit": "贴合"}
 CREDIBILITY = "credibility"
 
+# 正文要付费或按篇限读的网站（按域名结尾匹配），原文行里标"付费"
+PAYWALL_HOSTS = ("wsj.com", "bloomberg.com", "ft.com", "ftchinese.com", "theinformation.com", "economist.com",
+                 "theatlantic.com", "caixin.com", "nytimes.com", "washingtonpost.com", "businessinsider.com",
+                 "newyorker.com", "foreignaffairs.com")
+
+
+def is_paywalled(url: str) -> bool:
+    from urllib.parse import urlparse
+    host = urlparse(url or "").netloc.lower()
+    return any(host == h or host.endswith("." + h) for h in PAYWALL_HOSTS) and not host.startswith("cn.nytimes")
+
+
 # 估计性用语：判断只能用这 5 个词
 WEP = {"几乎肯定": "90% 以上", "很可能": "70–90%", "可能": "30–70%", "不太可能": "10–30%", "几乎不可能": "10% 以下"}
 

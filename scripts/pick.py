@@ -121,6 +121,13 @@ def check_events(data: dict, cand: dict, cfg: dict) -> tuple[list[dict], list[st
             errors.append(f"{where}：标了 wildcard，要在 wildcard_why 写一句为什么算破圈")
     if errors:
         return events, errors, warns
+    # 预测市场：整个事件 24 小时成交不到 market_min_volume 美元的，几笔单子就能推动概率，不选
+    min_vol = cfg.get("market_min_volume", 300000)
+    for ev in events:
+        vols = [(by_id[c].get("extra") or {}).get("volume_24h") for c in ev["ids"]]
+        if vols and all(v is not None for v in vols) and max(vols) < min_vol:
+            ev["_low_volume"] = True
+            warns.append(f"{ev['key']}：预测市场 24 小时成交只有 {max(vols) / 10000:.0f} 万美元，不到 {min_vol / 10000:.0f} 万，不会入选")
     # 覆盖面：清单太短、或者某块有候选却一个都没打分，脚本就没得选
     if len(events) < cfg.get("min_events", 25):
         errors.append(f"打分清单只有 {len(events)} 个事件，至少要 {cfg.get('min_events', 25)} 个：每块多挑几个打分")
@@ -145,7 +152,7 @@ def pick(events: list[dict], w: dict, cfg: dict) -> dict:
     notes: list[str] = []
 
     heads = [ev for ev in ranked if ev["scores"][CREDIBILITY] >= cfg.get("headline_min_credibility", 3)
-             and ev["_total"] >= min_total][:3]
+             and ev["_total"] >= min_total and not ev.get("_low_volume")][:3]
     chosen |= {ev["key"] for ev in heads}
 
     wild_reject: dict[str, str] = {}
@@ -176,7 +183,7 @@ def pick(events: list[dict], w: dict, cfg: dict) -> dict:
     n_sec = collections.Counter(BUCKETS[ev["bucket"]][0] for ev in heads + wilds)
     n_b = collections.Counter(ev["bucket"] for ev in heads + wilds)
 
-    rest = [ev for ev in ranked if ev["key"] not in chosen
+    rest = [ev for ev in ranked if ev["key"] not in chosen and not ev.get("_low_volume")
             and ev["scores"][CREDIBILITY] >= 2 and ev["_total"] >= min_total]
     regular: list[dict] = []
     spilled = collections.Counter()
@@ -256,7 +263,9 @@ def main():
         g = cfg["groups"][ev["_group"]]
         why_not = None
         if ev["key"] not in role:
-            if ev["scores"][CREDIBILITY] <= 1:
+            if ev.get("_low_volume"):
+                why_not = "预测市场成交太少，不选"
+            elif ev["scores"][CREDIBILITY] <= 1:
                 why_not = "可信度 1，不选"
             elif ev["_total"] < min_total:
                 why_not = f"总分低于门槛 {min_total}"

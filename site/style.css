@@ -154,3 +154,33 @@ details.why-picked .meta-s { margin: .4rem 0; }
 table.dims { border-collapse: collapse; margin: .2rem 0 .4rem; }
 table.dims th, table.dims td { padding: .15rem .8rem .15rem 0; text-align: left; font-weight: normal; }
 table.dims th { color: var(--muted); border-bottom: 1px solid var(--rule); }
+/* ---------- 新版日报：结论框、卡片、数字块、导读 ---------- */
+.bluf { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 18px; margin: 18px 0 8px; }
+.bluf-h { font: 600 15px/1.4 var(--serif); margin-bottom: 4px; }
+.bluf ol { margin: 0; padding-left: 1.3em; }
+.bluf li { margin: 3px 0; }
+.bluf-j { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+.card, .guide { border-bottom: 1px solid var(--rule); padding: 16px 0 12px; }
+.card .tagline, .guide .tagline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; color: var(--faint); }
+.card .kind, .guide .kind { font-size: 12px; padding: 0 7px; border-radius: 4px; background: var(--wild-bg); color: var(--wild); }
+.card h3, .guide h3 { font: 600 19px/1.45 var(--serif); margin: 6px 0 2px; }
+.card.headline h3 { font-size: 21px; }
+.orig-t { margin: 0 0 6px; font-size: 13px; color: var(--faint); }
+.author { margin: 4px 0; font-size: 14px; color: var(--muted); }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.metric { background: var(--chip); border-radius: 8px; padding: 6px 12px; display: flex; flex-direction: column; }
+.metric .ml { font-size: 12px; color: var(--muted); }
+.metric b { font: 600 19px/1.35 var(--sans); font-variant-numeric: tabular-nums; }
+.metric .mn { font-size: 12px; color: var(--faint); }
+.points { margin: 6px 0; padding-left: 1.2em; }
+.points li { margin: 2px 0; }
+.card .quote, .guide .quote { font-size: 15px; color: var(--muted); margin: 6px 0; }
+.pir { font-size: 13px; color: var(--faint); margin: 6px 0 0; }
+.card-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.card-foot .more-t { color: var(--ink); }
+a.go { white-space: nowrap; color: var(--accent); text-decoration: none; font-size: 14px; }
+a.go:hover { text-decoration: underline; }
+details.card-more { margin: 6px 0 0; font-size: 14px; }
+details.card-more summary { cursor: pointer; color: var(--faint); font-size: 13px; }
+.guide .concl { font-weight: 600; margin: 6px 0; }
+.guide .best { font-size: 14px; color: var(--muted); }

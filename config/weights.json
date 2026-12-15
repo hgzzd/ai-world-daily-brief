@@ -51,6 +51,7 @@
     "wildcard_banned_buckets": ["w_breaking"],
     "min_events": 25,
     "max_events": 50,
-    "min_per_bucket": 3
+    "min_per_bucket": 3,
+    "market_min_volume": 300000
   }
 }
