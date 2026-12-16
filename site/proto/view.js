@@ -82,7 +82,12 @@ function scent(it) {
   const types = [...new Set(it.sources.map(s => s.type))].join(" + ");
   return [it.sources.length > 1 ? `${srcName(it.sources[0])} 等 ${it.sources.length} 个来源` : srcName(it.sources[0]), types];
 }
-const goUrl = it => (it.original && it.original.url) || (it.sources[0] || {}).url;
+// 只放行 http / https 链接（数据里的网址来自模型和信源，不能信任 javascript: 这类）
+function safeUrl(u) {
+  try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; }
+  catch { return null; }
+}
+const goUrl = it => safeUrl((it.original && it.original.url) || (it.sources[0] || {}).url);
 
 // ---------- 状态（原型只存在本页，刷新即清空） ----------
 const S = { items: [], read: new Set(), star: new Set(), cur: null, mode: "cards", timing: null };
@@ -109,7 +114,7 @@ function card(it, role = "") {
     it.pirs.length ? el("div", { class: "dr-row" }, el("span", { class: "dr-k", text: "关注问题" }),
       el("ul", { class: "pirs" }, it.pirs.map(q => el("li", {}, el("b", { text: q.id }), " ", q.q)))) : null,
     it.sources.length ? el("div", { class: "dr-row" }, el("span", { class: "dr-k", text: `${it.sources.length} 个来源` }),
-      el("ul", { class: "srcs" }, it.sources.slice(0, 6).map(s => el("li", {}, el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: srcName(s) }), el("span", { text: ` · ${s.type}` }))),
+      el("ul", { class: "srcs" }, it.sources.slice(0, 6).map(s => el("li", {}, safeUrl(s.url) ? el("a", { href: safeUrl(s.url), target: "_blank", rel: "noopener noreferrer", text: srcName(s) }) : srcName(s), el("span", { text: ` · ${s.type}` }))),
         it.sources.length > 6 ? el("li", { class: "more-n", text: `还有 ${it.sources.length - 6} 个` }) : null)) : null,
     it.rank ? el("div", { class: "dr-row" }, el("span", { class: "dr-k", text: "为什么入选" }),
       el("p", { class: "why" }, `${it.rank.role}，总分 ${Number(it.rank.total).toFixed(2)} / 5`, it.rank.dims ? `：${it.rank.dims.map(d => `${d.name} ${d.score}`).join(" · ")}` : "")) : null,
