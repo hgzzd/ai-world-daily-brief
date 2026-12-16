@@ -51,6 +51,15 @@ export const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* 隐私模式 */ } },
 };
 
+// ---------- 主题：跟系统 / 浅色 / 深色（index.html 里有一行先套上，避免闪一下） ----------
+export const THEMES = [["auto", "跟随系统", "auto"], ["light", "浅色", "sun"], ["dark", "深色", "moon"]];
+export function getTheme() { const t = store.get("brief-theme", "auto"); return THEMES.some(x => x[0] === t) ? t : "auto"; }
+export function setTheme(t) {
+  store.set("brief-theme", t);
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  window.dispatchEvent(new Event("theme"));
+}
+
 // ---------- 图标（线条风格） ----------
 const ICONS = {
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/>',
@@ -68,6 +77,10 @@ const ICONS = {
   news: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/>',
   calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
   scale: '<path d="M12 4v16M7 20h10M5 8h14M5 8l-2.5 6a3 3 0 0 0 5 0L5 8zM19 8l-2.5 6a3 3 0 0 0 5 0L19 8z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  auto: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z" fill="currentColor" stroke="none"/>',
+  keyboard: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>',
   antenna: '<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
 };
 export function icon(name, cls = "ic") {
@@ -195,7 +208,9 @@ export function syncMarks() {
   });
   document.querySelectorAll("[data-read-btn]").forEach(b => {
     const [date, id] = b.dataset.readBtn.split("/");
-    b.hidden = !isRead({ date, id });
+    const on = isRead({ date, id });
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", on ? "标为未读" : "标为已读");
   });
   const p = progress();
   document.querySelectorAll("[data-progress]").forEach(n => { n.textContent = `${p.read} / ${p.total}`; });
