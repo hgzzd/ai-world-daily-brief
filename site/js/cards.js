@@ -98,7 +98,9 @@ export function feedbackView(it) {
     panel.onkeydown = e => { if (e.key === "Escape") hide(); };
     panel.replaceChildren(el("div", { class: "fb-q" }, el("span", { text: vote === "up" ? "为什么想多看？可多选，也可以不选" : "为什么想少看？可多选，也可以不选" }), close),
       el("div", { class: "fb-chips" }, chips), el("div", { class: "fb-own" }, own, ok));
-    presence(panel, true, { origin: "0 0", scale: 0.97, y: -4 });
+    panel.hidden = false;
+    const pr = panel.getBoundingClientRect(), br = (vote === "up" ? up : down).getBoundingClientRect();
+    presence(panel, true, { origin: `${br.left + br.width / 2 - pr.left}px 0`, scale: 0.97, y: -4 });
     (chips[0] || own).focus({ preventScroll: true });
   };
   const click = vote => {
@@ -121,7 +123,9 @@ function reasonText(v) {
 function metricView(m) {
   return el("div", { class: "metric" }, el("b", { class: "m-v", text: m.value }), el("span", { class: "m-l", text: m.label }), m.note ? el("span", { class: "m-n", text: m.note }) : null);
 }
-// 一张卡片。role：lead（要闻头条）、second（要闻另两条）或空
+// 卡片元素 → 它的条目，快速查看用
+export const itemOf = new WeakMap();
+// 一张卡片。role：lead（要闻头条）、second（要闻另两条）或空。抽屉里的内容只在快速查看里显示
 export function cardView(it, role = "") {
   const o = it.original, m0 = it.metrics[0], sc = scent(it), first = lede(it), rest = restPoints(it);
   const pirFull = it.pirs.map(q => `${q.id}：${q.q}`).join("；");
@@ -139,8 +143,8 @@ export function cardView(it, role = "") {
     it.pirs.length ? el("div", { class: "cd-row" }, el("span", { class: "cd-k", text: "关注问题" }),
       el("ul", { class: "cd-list" }, it.pirs.map(q => el("li", {}, el("b", { text: q.id }), " ", q.q)))) : null,
     sourcesRow(it), whyPicked(it.rank)));
-  return el("article", { class: "card" + (role ? " " + role : "") + (it.guide ? " guide" : ""), "data-key": it.key, "data-url": goUrl(it) || "", id: `c-${it.id}`,
-    tabindex: "-1", "aria-expanded": "false" },
+  const node = el("article", { class: "card" + (role ? " " + role : "") + (it.guide ? " guide" : ""), "data-key": it.key, "data-url": goUrl(it) || "", id: `c-${it.id}`,
+    tabindex: "-1" },
     el("div", { class: "c-meta" },
       el("span", { class: `kind k-${it.kind}`, text: it.kind_name }), it.bucket_name ? el("span", { class: "bucket", text: it.bucket_name }) : null,
       it.unverified ? el("span", { class: "flag warn", text: "未证实" }) : null, it.wildcard ? el("span", { class: "flag wild", text: "破圈" }) : null,
@@ -152,8 +156,10 @@ export function cardView(it, role = "") {
     el("div", { class: "c-foot" },
       go, sc.length ? el("span", { class: "scent", title: pirFull ? `对应关注问题 ${pirFull}` : null }, sc.map(x => el("span", { text: x }))) : null,
       el("span", { class: "c-hover" }, feedbackView(it),
-        el("button", { type: "button", class: "more-b", "data-expand": "", "aria-label": "展开详情", title: "展开（x）" }, el("span", { text: "更多" }), icon("down", "ic sm chev")))),
+        el("button", { type: "button", class: "more-b", "data-expand": "", "aria-haspopup": "dialog", "aria-label": "快速查看", title: "快速查看（空格）" }, el("span", { text: "更多" })))),
     drawer);
+  itemOf.set(node, it);
+  return node;
 }
 
 // ---------- 结论框、判断变化、落选清单 ----------

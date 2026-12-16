@@ -1,41 +1,23 @@
 // 日报页和收藏页：结论框 → 要闻 → AI → 世界 → 导读 → 判断变化 → 落选。
 import { el, icon, fill, api, S, fmtMD, weekday, loadDay, loadStars, applyFilters, getFilters, filterLabel, clearFilters,
-  setRead, reduced } from "./core.js";
+  setRead } from "./core.js";
 import { spy, flash } from "./widgets.js";
 import { cardView, blufChanges, judgmentsView, cutView, statLine } from "./cards.js";
 import { $, shell, refreshSidebar, notice } from "./shell.js";
+import { openLook } from "./look.js";
 
 
 const card = (it, role) => cardView(it, role);
 
-// 展开 / 收起一张卡。卡片模式下展开的卡占满整行，用 View Transitions 让周围卡片滑到新位置
-const wide = matchMedia("(min-width: 900px)");
-export function expandCard(c, open, animate = true) {
-  open ??= c.getAttribute("aria-expanded") !== "true";
-  if (String(open) === c.getAttribute("aria-expanded")) return;
-  const set = () => c.setAttribute("aria-expanded", String(open));
-  // 展开后整行的卡片可能换到下一排：看不全就滚过去
-  const reveal = () => {
-    if (!open) return;
-    const r = c.getBoundingClientRect(), tb = document.querySelector(".tb")?.offsetHeight || 0;
-    if (r.top < tb + 8 || r.top > innerHeight * 0.6) scrollBy({ top: r.top - tb - 16, behavior: reduced.matches ? "auto" : "smooth" });
-  };
-  const grid = c.parentElement;
-  const morph = animate && grid?.classList.contains("cards") && !c.classList.contains("lead") && wide.matches && document.startViewTransition && !reduced.matches;
-  if (!morph) { set(); requestAnimationFrame(reveal); return; }
-  const sib = [...grid.children];
-  sib.forEach((x, i) => { x.style.viewTransitionName = `vt-${i}`; });
-  document.startViewTransition(set).finished.finally(() => { sib.forEach(x => { x.style.viewTransitionName = ""; }); reveal(); });
-}
-// 点卡片空白处展开；链接、按钮、抽屉里、反馈框里的点击不算
+// 点卡片空白处或"更多"：快速查看。链接、按钮、反馈框里的点击不算，选中文字时也不算
 export function wireCards(root) {
   root.addEventListener("click", e => {
     const c = e.target.closest(".card");
     if (!c) return;
     window.dispatchEvent(new CustomEvent("card-pick", { detail: c }));
-    if (e.target.closest("[data-expand]")) { e.preventDefault(); return expandCard(c); }
-    if (e.target.closest("a, button, input, .c-drawer, .fb-panel") || getSelection().toString()) return;
-    expandCard(c);
+    if (e.target.closest("[data-expand]")) { e.preventDefault(); return openLook(c, "mouse"); }
+    if (e.target.closest("a, button, input, .fb-panel") || getSelection().toString()) return;
+    openLook(c, "mouse");
   });
 }
 

@@ -156,7 +156,8 @@ export function goTo(date, id) {
   }
   location.hash = hrefDay(date, new URLSearchParams({ focus: id }));
 }
-export function openSearch(anchor) {
+// instant：用 / 或 ⌘K 打开的，直接出现（键盘操作不带动画）
+export function openSearch(anchor, { instant = false } = {}) {
   if (pal) { pal.input.focus(); return; }
   const back = document.activeElement;
   let scope = store.get("brief-scope", "all");
@@ -174,8 +175,8 @@ export function openSearch(anchor) {
   const scrim = el("div", { class: "pal-scrim", style: "opacity:0" });
   document.body.append(scrim, box);
   const ar = (anchor || input).getBoundingClientRect(), br = box.getBoundingClientRect();
-  presence(scrim, true, { scale: 1 });
-  presence(box, true, { origin: anchor ? `${ar.left + ar.width / 2 - br.left}px ${ar.top + ar.height / 2 - br.top}px` : "50% 0", scale: 0.92 });
+  presence(scrim, true, { scale: 1, instant });
+  presence(box, true, { origin: anchor ? `${ar.left + ar.width / 2 - br.left}px ${ar.top + ar.height / 2 - br.top}px` : "50% 0", scale: 0.92, instant });
   input.focus();
   let results = [], active = -1, ctrl = null, terms = [];
   const opts = () => [...list.querySelectorAll("[role=option]")];
@@ -223,14 +224,14 @@ export function openSearch(anchor) {
       paint(await fetch(`/api/search?${new URLSearchParams({ q, scope })}`, { signal: ctrl.signal }).then(x => x.json()));
     } catch (e) { if (e.name !== "AbortError") foot.textContent = "搜索失败：本机服务可能没开"; }
   };
-  const close = () => {
+  const close = (instant = false) => {
     ctrl?.abort();
-    presence(box, false, { onHidden: () => box.remove() });
-    presence(scrim, false, { scale: 1, onHidden: () => scrim.remove() });
+    presence(box, false, { onHidden: () => box.remove(), instant });
+    presence(scrim, false, { scale: 1, onHidden: () => scrim.remove(), instant });
     pal = null;
     back?.focus?.({ preventScroll: true });
   };
-  const pick = x => { close(); goTo(x.date, x.id || "cut"); };
+  const pick = (x, instant = false) => { close(instant); goTo(x.date, x.id || "cut"); };
   scopes.forEach(b => b.addEventListener("click", () => {
     scope = b.dataset.v; store.set("brief-scope", scope);
     scopes.forEach(s => s.setAttribute("aria-pressed", String(s === b)));
@@ -238,18 +239,18 @@ export function openSearch(anchor) {
   }));
   input.addEventListener("input", run);
   box.addEventListener("keydown", e => {
-    if (e.key === "Escape") { e.preventDefault(); close(); }
+    if (e.key === "Escape") { e.preventDefault(); close(true); }
     else if (e.key === "ArrowDown" && e.target === input) { e.preventDefault(); setActive(active + 1); }
     else if (e.key === "ArrowUp" && e.target === input) { e.preventDefault(); setActive(active - 1); }
-    else if (e.key === "Enter" && e.target === input && results[active]) { e.preventDefault(); pick(results[active]); }
+    else if (e.key === "Enter" && e.target === input && results[active]) { e.preventDefault(); pick(results[active], true); }
     else if (e.key === "Tab") {  // 焦点只在面板里转
       const f = [input, ...scopes, esc];
       const i = f.indexOf(document.activeElement);
       e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
     }
   });
-  esc.addEventListener("click", close);
-  scrim.addEventListener("click", close);
+  esc.addEventListener("click", () => close());
+  scrim.addEventListener("click", () => close());
   hint();
   pal = { input, close };
 }
@@ -258,6 +259,6 @@ document.addEventListener("keydown", e => {
     e.preventDefault();
     // 窄屏时侧栏里的搜索框在屏幕外，改用工具栏上的搜索按钮当展开的起点
     const a = [...document.querySelectorAll("[data-search-anchor]")].find(n => { const r = n.getBoundingClientRect(); return r.width && r.left >= 0; });
-    openSearch(a);
+    openSearch(a, { instant: true });
   }
 });
