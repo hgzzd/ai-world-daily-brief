@@ -1,7 +1,7 @@
 // 快速查看：点卡片或按空格，详情浮在页面上方，从卡片原来的位置长出来；后面的卡片一张都不动。
 // 鼠标打开、关闭有动画（卡片长大成浮层、再缩回去），键盘打开、关闭直接出现和消失。
-// 打开时 j / k 直接换成下一条 / 上一条（keys.js 里换当前条，再调 showInLook）。
-import { el, icon, fill, reduced } from "./core.js";
+// 打开时 j / k 直接换成下一条 / 上一条（keys.js 里换当前条，再调 showInLook）。点开的每一条都自动标为已读。
+import { el, icon, fill, reduced, isRead, setRead } from "./core.js";
 import { cardView, feedbackView, itemOf } from "./cards.js";
 
 let box = null, frame = null, sheet = null, scrim = null, card = null, back = null, anims = [];
@@ -20,6 +20,8 @@ function build() {
 const step = dir => () => window.dispatchEvent(new CustomEvent("look-step", { detail: dir }));
 function paint(c) {
   const it = itemOf.get(c);
+  // 点开就算读过；卡片右上角的勾仍可手动改回未读
+  if (!isRead(it)) setRead(it.date, [it.id]);
   const d = cardView(it);
   d.removeAttribute("id");
   fill(sheet, d, el("div", { class: "look-bar" },
