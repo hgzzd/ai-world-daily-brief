@@ -1,44 +1,49 @@
 // 日报页和收藏页：结论框 → 要闻 → AI → 世界 → 导读 → 判断变化 → 落选。
-import { el, icon, fill, api, S, store, fmtMD, weekday, loadDay, loadStars, applyFilters, getFilters, filterLabel, clearFilters,
-  setRead, syncMarks, route } from "./core.js";
+import { el, icon, fill, api, S, fmtMD, weekday, loadDay, loadStars, applyFilters, getFilters, filterLabel, clearFilters,
+  setRead, reduced } from "./core.js";
 import { spy, flash } from "./widgets.js";
-import { parts, firstMetric, blufChanges, judgmentsView, cutView, statLine } from "./cards.js";
-import { $, shell, segmented, refreshSidebar, notice } from "./shell.js";
+import { cardView, blufChanges, judgmentsView, cutView, statLine } from "./cards.js";
+import { $, shell, refreshSidebar, notice } from "./shell.js";
 
-let mode = store.get("brief-mode", "cards");
 
-function card(it, big) {
-  const p = parts(it);
-  return el("article", { class: "card" + (big ? " big" : "") + (it.guide ? " guide" : ""), "data-key": it.key, id: `c-${it.id}` },
-    el("div", { class: "c-top" }, el("div", { class: "tag" }, p.kind, p.bucket, p.via, p.flags), el("div", { class: "c-act" }, p.read, p.star)),
-    p.title, p.orig, p.author, p.concl, p.metrics, p.points, p.best, p.quote, p.pir,
-    el("div", { class: "foot" }, p.origin, p.go),
-    el("div", { class: "c-bottom" }, p.more, p.fb));
+const card = (it, role) => cardView(it, role);
+
+// 展开 / 收起一张卡。卡片模式下展开的卡占满整行，用 View Transitions 让周围卡片滑到新位置
+const wide = matchMedia("(min-width: 900px)");
+export function expandCard(c, open, animate = true) {
+  open ??= c.getAttribute("aria-expanded") !== "true";
+  if (String(open) === c.getAttribute("aria-expanded")) return;
+  const set = () => c.setAttribute("aria-expanded", String(open));
+  // 展开后整行的卡片可能换到下一排：看不全就滚过去
+  const reveal = () => {
+    if (!open) return;
+    const r = c.getBoundingClientRect(), tb = document.querySelector(".tb")?.offsetHeight || 0;
+    if (r.top < tb + 8 || r.top > innerHeight * 0.6) scrollBy({ top: r.top - tb - 16, behavior: reduced.matches ? "auto" : "smooth" });
+  };
+  const grid = c.parentElement;
+  const morph = animate && grid?.classList.contains("cards") && !c.classList.contains("lead") && wide.matches && document.startViewTransition && !reduced.matches;
+  if (!morph) { set(); requestAnimationFrame(reveal); return; }
+  const sib = [...grid.children];
+  sib.forEach((x, i) => { x.style.viewTransitionName = `vt-${i}`; });
+  document.startViewTransition(set).finished.finally(() => { sib.forEach(x => { x.style.viewTransitionName = ""; }); reveal(); });
 }
-// 标题模式：一行一条，点开就地展开整张卡片
-function row(it) {
-  const x = el("div", { class: "x" }, el("div", { class: "x-in" }));
-  const head = el("button", { type: "button", class: "row-h", "aria-expanded": "false" },
-    el("span", { class: `rdot k-${it.kind}`, "aria-hidden": "true" }),
-    el("span", { class: "row-t" }, el("span", { class: "row-title", text: it.title }),
-      el("span", { class: "row-sub" }, el("span", { class: `kind k-${it.kind}`, text: it.kind_name }), " · ", it.original ? it.original.source : it.bucket_name || "")),
-    firstMetric(it) ? el("span", { class: "row-m", text: firstMetric(it) }) : null, icon("chevron", "ic sm chev"));
-  head.addEventListener("click", () => toggleRow(head, x, it));
-  return el("div", { class: "row", "data-key": it.key, id: `c-${it.id}` }, head, x);
+// 点卡片空白处展开；链接、按钮、抽屉里、反馈框里的点击不算
+export function wireCards(root) {
+  root.addEventListener("click", e => {
+    const c = e.target.closest(".card");
+    if (!c) return;
+    window.dispatchEvent(new CustomEvent("card-pick", { detail: c }));
+    if (e.target.closest("[data-expand]")) { e.preventDefault(); return expandCard(c); }
+    if (e.target.closest("a, button, input, .c-drawer, .fb-panel") || getSelection().toString()) return;
+    expandCard(c);
+  });
 }
-function toggleRow(head, x, it, force) {
-  const open = force ?? head.getAttribute("aria-expanded") !== "true";
-  head.setAttribute("aria-expanded", String(open));
-  const inner = x.firstChild;
-  if (open && !inner.firstChild) { const c = card(it); c.querySelector(".title").remove(); inner.append(c); syncMarks(); }
-  x.classList.toggle("open", open);
-}
+
 function section(id, title, items, big) {
   if (!items.length) return null;
   return el("section", { class: "sec", id: `s-${id}`, "aria-labelledby": `h-${id}` },
     el("h2", { class: "sec-h", id: `h-${id}` }, title, el("span", { class: "sec-n", text: items.length })),
-    mode === "list" ? el("div", { class: "group rows" }, items.map(row))
-      : el("div", { class: "cards" + (id === "headlines" ? " heads" : "") }, items.map((it, i) => card(it, big && i === 0))));
+    el("div", { class: "cards" + (id === "headlines" ? " heads" : "") }, items.map((it, i) => card(it, big ? (i === 0 ? "lead" : "second") : ""))));
 }
 function blufView(b) {
   if (!b.bluf) return null;
@@ -97,7 +102,6 @@ export async function renderDay(r) {
   const f = getFilters(r.params);
   const older = S.dates[day.i + 1], newer = S.dates[day.i - 1];
   const tools = [
-    segmented([["cards", "卡片", "cards"], ["list", "标题", "list"]], mode, v => { mode = v; store.set("brief-mode", v); paint(S.day, getFilters(route().params)); syncMarks(); }),
     el("span", { class: "tb-prog", title: "已看 / 全部" }, el("span", { class: "ring", "data-progress-bar": "", "aria-hidden": "true" }), el("span", { class: "sr", text: "已看" }), el("span", { "data-progress": "" })),
     el("button", { type: "button", class: "tb-btn hide-narrow", onclick: () => setRead(day.date, day.items.map(i => i.id)) }, "全部已读"),
   ];
@@ -112,7 +116,7 @@ export async function renderStars() {
   const items = await loadStars();
   const c = shell({ active: "stars", title: "收藏", eyebrow: `${items.length} 条 · 所有日期，新收藏的在前` });
   fill(c, items.length ? el("div", { class: "cards" }, items.map(it => {
-    const n = card(it); n.querySelector(".tag").prepend(el("a", { class: "c-date", href: `#/d/${it.date}`, text: fmtMD(it.date) })); return n;
+    const n = card(it); n.querySelector(".c-meta").prepend(el("a", { class: "c-date", href: `#/d/${it.date}`, text: fmtMD(it.date) })); return n;
   })) : notice("还没有收藏。点卡片右上角的书签图标，就会出现在这里。收藏只是书签，不影响以后挑什么。"));
 }
 export function refresh(r) { if (S.day) paint(S.day, getFilters(r.params)); }
@@ -120,6 +124,5 @@ export function focus(id) {
   if (id === "cut") { const d = document.querySelector("[data-cut]"); if (d) { d.open = true; flash(d); } return; }
   const n = document.getElementById(`c-${id}`);
   if (!n) return;
-  if (n.classList.contains("row")) toggleRow(n.querySelector(".row-h"), n.querySelector(".x"), S.day.items.find(i => i.id === id), true);
   flash(n);
 }

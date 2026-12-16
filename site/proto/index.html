@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>两版原型对比 · 每日简报</title>
+<style>
+  :root { color-scheme: light dark; --bg: light-dark(#ececf0, #0b0b0c); --bar: light-dark(rgba(250, 250, 252, .86), rgba(28, 28, 30, .86)); --ink: light-dark(#1d1d1f, #f5f5f7); --ink3: light-dark(#6e6e73, #8e8e93);
+    --rule: light-dark(rgba(0, 0, 0, .1), rgba(255, 255, 255, .12)); --seg: light-dark(rgba(120, 120, 128, .12), rgba(120, 120, 128, .24)); --on: light-dark(#fff, #3a3a3c); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+  .bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 8px 16px; background: var(--bar); backdrop-filter: blur(20px); border-bottom: .5px solid var(--rule); }
+  .g { display: inline-flex; align-items: center; gap: 6px; }
+  .g > span { color: var(--ink3); }
+  .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--seg); }
+  .seg button { border: 0; background: none; color: inherit; font: inherit; padding: 3px 10px; border-radius: 6px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--on); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .14); }
+  .x { border: 0; background: none; color: #0071e3; font: inherit; cursor: pointer; padding: 3px 6px; border-radius: 6px; text-decoration: none; }
+  .x:hover { background: var(--seg); }
+  .r { margin-left: auto; display: inline-flex; gap: 4px; }
+  .stage { flex: 1; min-height: 0; display: grid; gap: 1px; background: var(--rule); }
+  .stage.two { grid-template-columns: 1fr 1fr; }
+  .pane { position: relative; min-width: 0; background: var(--bg); }
+  .pane iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .tag { position: absolute; z-index: 2; left: 12px; bottom: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, .72); color: #fff; font-weight: 600; pointer-events: none; }
+  .res { position: fixed; right: 16px; top: 56px; z-index: 5; width: min(440px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; padding: 14px 16px; border-radius: 14px; background: var(--bar); backdrop-filter: blur(24px); box-shadow: 0 0 0 .5px var(--rule), 0 18px 50px rgba(0, 0, 0, .25); }
+  .res h3 { margin: 0 0 8px; font-size: 14px; }
+  .res table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .res td, .res th { text-align: left; padding: 5px 4px; border-top: .5px solid var(--rule); font-weight: 400; }
+  .res th { color: var(--ink3); }
+  .res p { color: var(--ink3); margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="g"><span>版本</span><div class="seg" data-k="v"><button data-v="a">A</button><button data-v="b">B</button><button data-v="ab">并排</button></div></div>
+  <div class="g"><span>数据</span><div class="seg" data-k="data"><button data-v="new">新格式</button><button data-v="legacy">旧格式</button><button data-v="extreme">极端</button></div></div>
+  <div class="g"><span>主题</span><div class="seg" data-k="theme"><button data-v="auto">跟系统</button><button data-v="light">浅</button><button data-v="dark">深</button></div></div>
+  <div class="g"><span>字体</span><div class="seg" data-k="font"><button data-v="system">系统</button><button data-v="web">网络</button></div></div>
+  <div class="g"><span>栏数</span><div class="seg" data-k="m"><button data-v="1">密</button><button data-v="2">中</button><button data-v="3">疏</button></div></div>
+  <div class="g"><span>盲选</span><div class="seg" data-k="blind"><button data-v="0">关</button><button data-v="1">开</button></div></div>
+  <div class="r"><button class="x" id="resB">计时结果</button><a class="x" id="openB" target="_blank">新窗口打开</a></div>
+</div>
+<div class="stage" id="stage"></div>
+<div class="res" id="res" hidden></div>
+<script>
+  const D = { v: "a", data: "new", theme: "auto", font: "system", m: "2", blind: "0" };
+  const OK = { v: ["a", "b", "ab"], data: ["new", "legacy", "extreme"], theme: ["auto", "light", "dark"], font: ["system", "web"], m: ["1", "2", "3"], blind: ["0", "1"] };
+  const st = Object.assign({}, D, Object.fromEntries([...new URLSearchParams(location.hash.slice(1))].filter(([k, v]) => OK[k]?.includes(v))));
+  // 盲选：把 A/B 随机对应成 1/2，本次会话内固定
+  let map = sessionStorage.getItem("blind-map");
+  if (!map) { map = Math.random() < .5 ? "ab" : "ba"; sessionStorage.setItem("blind-map", map); }
+  const label = v => st.blind === "1" ? `版本 ${map.indexOf(v) + 1}` : `版本 ${v.toUpperCase()}`;
+  const src = v => `view.html?${new URLSearchParams({ v, data: st.data, theme: st.theme, font: st.font, m: st.m })}`;
+  function paint() {
+    document.querySelectorAll(".seg").forEach(s => s.querySelectorAll("button").forEach(b => {
+      b.setAttribute("aria-pressed", String(st[s.dataset.k] === b.dataset.v));
+      if (s.dataset.k === "v" && b.dataset.v !== "ab") b.textContent = st.blind === "1" ? `${map.indexOf(b.dataset.v) + 1}` : b.dataset.v.toUpperCase();
+    }));
+    const vs = st.v === "ab" ? (st.blind === "1" ? [...map] : ["a", "b"]) : [st.v];
+    const stage = document.getElementById("stage");
+    stage.className = "stage" + (vs.length > 1 ? " two" : "");
+    stage.replaceChildren(...vs.map(v => {
+      const p = document.createElement("div"); p.className = "pane";
+      const f = document.createElement("iframe"); f.src = src(v); f.title = label(v);
+      f.addEventListener("load", () => vs.length === 1 && f.contentWindow.focus());
+      const t = document.createElement("span"); t.className = "tag"; t.textContent = label(v);
+      p.append(f, t); return p;
+    }));
+    document.getElementById("openB").href = src(vs[0]);
+    history.replaceState(null, "", "#" + new URLSearchParams(st));
+  }
+  document.querySelectorAll(".seg").forEach(s => s.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    st[s.dataset.k] = b.dataset.v; paint();
+  }));
+  function results() {
+    const box = document.getElementById("res");
+    let all = []; try { all = JSON.parse(localStorage.getItem("proto-timing") || "[]"); } catch {}
+    const DATA = { new: "新格式", legacy: "旧格式", extreme: "极端" };
+    const ok = r => r && ["a", "b"].includes(r.v) && DATA[r.data] && Array.isArray(r.log);
+    const mk = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
+    const row = (tag, cells) => { const tr = mk("tr"); cells.forEach(c => tr.append(mk(tag, c))); return tr; };
+    const list = all.filter(ok).reverse().map(r => {
+      const ms = r.log.map(x => Number(x.ms) || 0).sort((a, b) => a - b);
+      const avg = ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length / 1000 : 0;
+      const med = ms.length ? ms[ms.length >> 1] / 1000 : 0;
+      const acts = r.log.reduce((o, x) => (o[String(x.action)] = (o[String(x.action)] || 0) + 1, o), {});
+      return row("td", [label(r.v), DATA[r.data], r.log.length, avg.toFixed(1), med.toFixed(1), Object.entries(acts).map(([k, n]) => k + " " + n).join("，")]);
+    });
+    const parts = [mk("h3", "分拣计时（每条从选中到做出决定，单位：秒）")];
+    if (list.length) { const t = mk("table"); t.append(row("th", ["版本", "数据", "条数", "平均", "中位", "决定"]), ...list); parts.push(t); }
+    else parts.push(mk("p", "还没有记录。在原型里按 t 开始计时，用 j 往下、o 打开原文、s 收藏、e 已读；按 t 结束。"));
+    parts.push(mk("p", "\"跳过\"＝看了一眼就按 j 去下一条。两版各分拣同一期再比；先做的那版会吃亏（第二遍内容熟了），最好隔天各做一次，或者先 B 后 A 再做一轮。"));
+    box.replaceChildren(...parts);
+  }
+  document.getElementById("resB").addEventListener("click", () => { const b = document.getElementById("res"); b.hidden = !b.hidden; if (!b.hidden) results(); });
+  addEventListener("message", e => { if (e.origin === location.origin && e.data?.type === "timing") { const b = document.getElementById("res"); b.hidden = false; results(); } });
+  paint();
+</script>
+</body>
+</html>

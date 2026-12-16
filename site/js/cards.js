@@ -1,13 +1,24 @@
-// 卡片零件：原文行、收藏和已读、反馈、整张卡片的各个部分、结论框、判断变化、落选清单。
+// 卡片：第一层只有类型、标题、一句结论、一个关键数字、读原文；其余进抽屉。另有反馈、结论框、判断变化、落选清单。
 import { el, icon, safeUrl, ago, presence, post, S, isRead, isStar, setRead, toggleStar } from "./core.js";
 
 function sourceSummary(sources) {
   return `${[...new Set(sources.map(s => s.type))].join(" + ")} · ${sources.length} 个来源`;
 }
+const srcName = s => String(s.name || "").split("（")[0];
+// 读原文旁边的"信息气味"：原文是谁的、什么类型、多长、要不要付费
+export function scent(it) {
+  const o = it.original;
+  if (o) return [o.source, o.label, o.lang === "zh" ? "中文" : "英文", `约 ${o.minutes} 分钟`, o.paywall ? "可能要付费" : null, o.partial ? "只抓到开头" : null].filter(Boolean);
+  if (!it.sources.length) return [];
+  return [it.sources.length > 1 ? `${srcName(it.sources[0])} 等 ${it.sources.length} 个来源` : srcName(it.sources[0]), sourceSummary(it.sources).split(" · ")[0]];
+}
 export function originLine(o) {
   if (!o) return "没读到原文，以上来自候选摘要";
   return [o.label, o.lang === "zh" ? "中文" : "英文", `约 ${o.minutes} 分钟`, o.paywall ? "可能要付费" : null, o.partial ? "只抓到开头" : null].filter(Boolean).join(" · ");
 }
+export const lede = it => it.guide ? (it.conclusion || it.summary || "") : (it.points[0] || "");
+const restPoints = it => it.guide ? (it.conclusion ? it.points : []) : it.points.slice(1);
+export const goUrl = it => safeUrl(it.original ? it.original.url : (it.sources[0] || {}).url);
 // 点了原文或来源链接就算已读（中键点开也算）
 function readOnClick(a, it) {
   const mark = () => { if (!isRead(it)) setRead(it.date, [it.id]); };
@@ -16,36 +27,39 @@ function readOnClick(a, it) {
   return a;
 }
 export function goLink(it, cls = "go") {
-  const u = safeUrl(it.original ? it.original.url : (it.sources[0] || {}).url);
+  const u = goUrl(it);
   if (!u) return null;
   return readOnClick(el("a", { class: cls, href: u, target: "_blank", rel: "noopener noreferrer" },
     el("span", { text: it.original ? "读原文" : "看来源" }), icon("out", "ic sm")), it);
 }
-function sourcesList(it) {
-  return el("ul", { class: "srcs" }, it.sources.map(s => {
-    const u = safeUrl(s.url);
-    return el("li", {},
-      u ? readOnClick(el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, s.name), it) : s.name,
-      el("span", { class: "srcs-m", text: ` · ${s.type} · ${s.lang === "zh" ? "中文" : "英文"}${s.published ? " · " + ago(s.published) : ""}` }),
-      s.original_title ? el("span", { class: "srcs-m", text: ` · 原标题：${s.original_title}` }) : null);
-  }));
+function sourcesRow(it) {
+  if (!it.sources.length) return null;
+  return el("div", { class: "cd-row" }, el("span", { class: "cd-k", text: `${it.sources.length} 个来源` }),
+    el("ul", { class: "cd-list" }, it.sources.map(s => {
+      const u = safeUrl(s.url);
+      return el("li", {},
+        u ? readOnClick(el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, srcName(s)), it) : srcName(s),
+        el("span", { class: "srcs-m", text: ` · ${s.type} · ${s.lang === "zh" ? "中文" : "英文"}${s.published ? " · " + ago(s.published) : ""}` }),
+        s.original_title ? el("span", { class: "srcs-m", text: ` · 原标题：${s.original_title}` }) : null);
+    })));
 }
 function whyPicked(r) {
   if (!r || !r.dims) return null;
   const fb = r.feedback ? `，你的反馈 ${r.feedback > 0 ? "+" : ""}${(r.total - r.raw).toFixed(2)}` : "";
-  return el("div", { class: "why" },
-    el("p", { class: "why-l", text: `为什么入选：${r.role}，总分 ${r.total.toFixed(2)} / 5。按"${r.group_name}"的权重，6 项分（每项 1–5）加权平均${fb}；可信度 ${r.credibility} / 5 只当门槛。` }),
-    el("div", { class: "dims" }, r.dims.map(d => el("span", { class: "dim" },
-      el("span", { class: "dim-n", text: d.name }), el("b", { text: d.score }), el("span", { class: "dim-w", text: `权重 ${d.weight}%` })))));
+  return el("div", { class: "cd-row" }, el("span", { class: "cd-k", text: "为什么入选" }),
+    el("div", {},
+      el("p", { text: `${r.role}，总分 ${r.total.toFixed(2)} / 5。按"${r.group_name}"的权重，6 项分（每项 1–5）加权平均${fb}；可信度 ${r.credibility} / 5 只当门槛。` }),
+      el("div", { class: "dims" }, r.dims.map(d => el("span", { class: "dim" },
+        el("span", { class: "dim-n", text: d.name }), el("b", { text: d.score }), el("span", { class: "dim-w", text: `权重 ${d.weight}%` }))))));
 }
 export function starButton(it) {
-  const b = el("button", { type: "button", class: "star", "data-star-btn": it.key, "aria-pressed": String(isStar(it)), "aria-label": isStar(it) ? "取消收藏" : "收藏" }, icon("bookmark"));
+  const b = el("button", { type: "button", class: "tool star", "data-star-btn": it.key, "aria-pressed": String(isStar(it)), "aria-label": isStar(it) ? "取消收藏" : "收藏", title: "收藏（s）" }, icon("bookmark"));
   b.addEventListener("click", e => { e.stopPropagation(); toggleStar(it); });
   return b;
 }
 export function readBadge(it) {
-  const b = el("button", { type: "button", class: "readmark", "data-read-btn": it.key, hidden: !isRead(it), title: "点一下标为未读" }, icon("check", "ic sm"), "已读");
-  b.addEventListener("click", e => { e.stopPropagation(); setRead(it.date, [it.id], false); });
+  const b = el("button", { type: "button", class: "tool readmark", "data-read-btn": it.key, "aria-pressed": String(isRead(it)), "aria-label": isRead(it) ? "标为未读" : "标为已读", title: "已读（e）" }, icon("check"));
+  b.addEventListener("click", e => { e.stopPropagation(); setRead(it.date, [it.id], !isRead(it)); });
   return b;
 }
 export function feedbackView(it) {
@@ -104,53 +118,43 @@ function reasonText(v) {
   return r.length ? `已记下：${r.join("、")}` : "已记下";
 }
 
-// 一张卡片的全部零件，由页面决定怎么摆
-export function parts(it) {
-  const o = it.original;
-  const p = {};
-  p.kind = el("span", { class: `kind k-${it.kind}`, text: it.kind_name });
-  p.bucket = it.bucket_name ? el("span", { class: "bucket", text: it.bucket_name }) : null;
-  p.via = o ? el("span", { class: "via", text: o.source }) : null;
-  p.flags = [it.unverified && el("span", { class: "flag warn", text: "未证实" }), it.wildcard && el("span", { class: "flag wild", text: "破圈" })];
-  p.title = el("h3", { class: "title", text: it.title });
-  p.orig = it.original_title ? el("p", { class: "orig", lang: "en", text: it.original_title }) : null;
-  p.author = it.author ? el("p", { class: "author", text: `作者：${it.author}` }) : null;
-  p.metrics = it.metrics.length ? el("div", { class: "metrics" }, it.metrics.map(m => el("div", { class: "metric" },
-    el("span", { class: "m-l", text: m.label }), el("b", { class: "m-v", text: m.value }), m.note ? el("span", { class: "m-n", text: m.note }) : null))) : null;
-  if (it.guide) {
-    p.concl = (it.conclusion || it.summary) ? el("p", { class: "concl", text: it.conclusion || it.summary }) : null;
-    p.points = it.conclusion && it.points.length ? el("ol", { class: "points" }, it.points.map(x => el("li", { text: x }))) : null;
-    p.best = it.best_part ? el("p", { class: "best" }, el("b", { text: "最值得看：" }), it.best_part) : null;
-  } else {
-    p.points = it.points.length ? el("ul", { class: "points" }, it.points.map(x => el("li", { text: x }))) : null;
-  }
-  const shownQuote = (it.kind === "opinion" || it.kind === "event") && it.quote;
-  p.quote = shownQuote ? el("blockquote", { class: "quote" }, el("p", { text: it.quote }),
-    it.quote_from && !/^https?:/.test(it.quote_from) ? el("cite", { text: it.quote_from }) : null) : null;
-  // 卡片上只写编号，鼠标停留看全文；完整问题放进"更多"抽屉
-  const pirFull = it.pirs.map(q => `${q.id}：${q.q}`).join("；");
-  p.pir = it.pirs.length ? el("p", { class: "pir", title: pirFull }, "对应关注问题 ", el("b", { text: it.pirs.map(q => q.id).join("、") })) : null;
-  const legacy = !it.kind_name || it.kind === "legacy" || (it.guide && !it.conclusion);
-  p.origin = legacy ? el("p", { class: "origin" }, el("span", { class: "origin-l", text: it.sources.length ? sourceSummary(it.sources) : "" }))
-    : el("p", { class: "origin" }, el("span", { class: "origin-l", text: originLine(o) }),
-      it.more ? el("span", { class: "origin-more" }, el("span", { class: "om-l", text: "原文里还有：" }), it.more) : null);
-  p.go = goLink(it);
-  p.star = starButton(it);
-  p.read = readBadge(it);
-  const hiddenQuote = !shownQuote && it.quote;
-  const bits = [it.detail || it.sections ? "详情" : null, it.pirs.length ? "关注问题" : null, `${it.sources.length} 个来源`, hiddenQuote ? "原文引句" : null, it.rank?.dims ? "为什么入选" : null].filter(Boolean);
-  p.more = el("details", { class: "more" },
-    el("summary", {}, el("span", { text: `更多：${bits.join("、")}` })),
-    el("div", { class: "more-b" },
-      it.detail ? el("p", { class: "legacy", text: it.detail }) : null,
-      it.pirs.length ? el("p", { class: "pir-full", text: `对应关注问题：${pirFull}` }) : null,
-      (it.sections || []).map(s => [el("h4", { text: s.heading }), String(s.body).split(/\n+/).filter(Boolean).map(t => el("p", { text: t }))]),
-      hiddenQuote ? el("p", { class: "hq" }, "原文：", el("q", { text: it.quote })) : null,
-      sourcesList(it), whyPicked(it.rank)));
-  p.fb = feedbackView(it);
-  return p;
+function metricView(m) {
+  return el("div", { class: "metric" }, el("b", { class: "m-v", text: m.value }), el("span", { class: "m-l", text: m.label }), m.note ? el("span", { class: "m-n", text: m.note }) : null);
 }
-export function firstMetric(it) { const m = it.metrics[0]; return m ? m.value : ""; }
+// 一张卡片。role：lead（要闻头条）、second（要闻另两条）或空
+export function cardView(it, role = "") {
+  const o = it.original, m0 = it.metrics[0], sc = scent(it), first = lede(it), rest = restPoints(it);
+  const pirFull = it.pirs.map(q => `${q.id}：${q.q}`).join("；");
+  const go = goLink(it);
+  const drawer = el("div", { class: "c-drawer" }, el("div", { class: "c-drawer-in" },
+    rest.length ? el(it.guide ? "ol" : "ul", { class: "points" }, rest.map(x => el("li", { text: x }))) : null,
+    it.best_part ? el("p", { class: "best" }, el("b", { text: "最值得看：" }), it.best_part) : null,
+    it.metrics.length > 1 && !it.guide ? el("div", { class: "metrics" }, it.metrics.slice(1).map(metricView)) : null,
+    it.more ? el("p", { class: "dr-more" }, el("b", { text: "原文里还有：" }), it.more) : null,
+    it.detail ? el("p", { class: "detail", text: it.detail }) : null,
+    (it.sections || []).map(s => [el("h4", { text: s.heading }), String(s.body).split(/\n+/).filter(Boolean).map(t => el("p", { text: t }))]),
+    it.quote ? el("blockquote", { class: "quote" }, el("p", { text: it.quote }),
+      it.quote_from && !/^https?:/.test(it.quote_from) ? el("cite", { text: it.quote_from }) : null) : null,
+    it.original_title ? el("div", { class: "cd-row" }, el("span", { class: "cd-k", text: "原标题" }), el("p", { lang: "en", text: it.original_title })) : null,
+    it.pirs.length ? el("div", { class: "cd-row" }, el("span", { class: "cd-k", text: "关注问题" }),
+      el("ul", { class: "cd-list" }, it.pirs.map(q => el("li", {}, el("b", { text: q.id }), " ", q.q)))) : null,
+    sourcesRow(it), whyPicked(it.rank)));
+  return el("article", { class: "card" + (role ? " " + role : "") + (it.guide ? " guide" : ""), "data-key": it.key, "data-url": goUrl(it) || "", id: `c-${it.id}`,
+    tabindex: "-1", "aria-expanded": "false" },
+    el("div", { class: "c-meta" },
+      el("span", { class: `kind k-${it.kind}`, text: it.kind_name }), it.bucket_name ? el("span", { class: "bucket", text: it.bucket_name }) : null,
+      it.unverified ? el("span", { class: "flag warn", text: "未证实" }) : null, it.wildcard ? el("span", { class: "flag wild", text: "破圈" }) : null,
+      el("span", { class: "c-tools" }, readBadge(it), starButton(it))),
+    el("h3", { class: "c-title", text: it.title }),
+    it.author ? el("p", { class: "author", text: `作者：${it.author}` }) : null,
+    first ? el("p", { class: "c-lede", text: first }) : null,
+    m0 && !it.guide ? metricView(m0) : null,
+    el("div", { class: "c-foot" },
+      go, sc.length ? el("span", { class: "scent", title: pirFull ? `对应关注问题 ${pirFull}` : null }, sc.map(x => el("span", { text: x }))) : null,
+      el("span", { class: "c-hover" }, feedbackView(it),
+        el("button", { type: "button", class: "more-b", "data-expand": "", "aria-label": "展开详情", title: "展开（x）" }, el("span", { text: "更多" }), icon("down", "ic sm chev")))),
+    drawer);
+}
 
 // ---------- 结论框、判断变化、落选清单 ----------
 export function blufChanges(b) {

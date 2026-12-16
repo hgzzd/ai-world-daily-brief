@@ -1,6 +1,7 @@
 // 页面骨架：左侧栏（窄屏变抽屉）+ 半透明工具栏 + 大标题（滚动后收进工具栏）。所有页面共用。
-import { el, icon, fill, S, fmtMD, weekday, applyFilters, FACETS, clearFilters, setRead, spring, reduced } from "./core.js";
-import { drawer, facetButton, openSearch } from "./widgets.js";
+import { el, icon, fill, S, fmtMD, weekday, applyFilters, FACETS, clearFilters, setRead, reduced, THEMES, getTheme, setTheme } from "./core.js";
+import { drawer, facetButton, openSearch, menu } from "./widgets.js";
+import { showHelp } from "./keys.js";
 
 const app = document.getElementById("app");
 export const $ = { side: null, content: null, secLinks: {} };
@@ -50,21 +51,20 @@ function sidebar(active, day, f) {
 export function refreshSidebar(active, day, f) { fill($.side, sidebar(active, day, f)); }
 export function closeDrawer() { if (dr?.isOpen) dr.close(); }
 
-// 分段控件：白色滑块用弹簧滑过去，中途再点从当前位置接着走
-export function segmented(options, value, onChange) {
-  const thumb = el("span", { class: "seg-thumb", "aria-hidden": "true" });
-  const btns = options.map(([v, t, ic]) => el("button", { type: "button", "aria-pressed": String(value === v), "aria-label": t }, icon(ic, "ic sm"), el("span", { class: "seg-t", text: t })));
-  const box = el("div", { class: "seg", role: "group", "aria-label": "显示方式" }, thumb, btns);
-  let anim = null, x = Math.max(0, options.findIndex(o => o[0] === value));
-  const place = v => { x = v; thumb.style.transform = `translateX(${v * 100}%)`; };
-  place(x);
-  btns.forEach((b, i) => b.addEventListener("click", () => {
-    btns.forEach(o => o.setAttribute("aria-pressed", String(o === b)));
-    anim?.stop();
-    anim = spring({ from: x, to: i, velocity: anim ? anim.velocity : 0, response: reduced.matches ? 0.12 : 0.32, onUpdate: place });
-    onChange(options[i][0]);
-  }));
-  return box;
+// 主题按钮：图标显示当前主题，点开选 跟随系统 / 浅色 / 深色
+function themeButton() {
+  const cur = () => THEMES.find(t => t[0] === getTheme());
+  const b = el("button", { type: "button", class: "tb-ic", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": `主题：${cur()[1]}`, title: `主题：${cur()[1]}` }, icon(cur()[2]));
+  b.addEventListener("click", () => menu(b, THEMES.map(([v, t]) => ({ value: v, label: t, checked: v === getTheme() })), v => {
+    setTheme(v);
+    const c = cur(); b.replaceChildren(icon(c[2])); b.setAttribute("aria-label", `主题：${c[1]}`); b.title = `主题：${c[1]}`;
+  }, { label: "主题" }));
+  return b;
+}
+function keysBtn() {
+  const b = el("button", { type: "button", class: "tb-ic hide-narrow", "aria-label": "快捷键", title: "快捷键（?）" }, icon("keyboard"));
+  b.addEventListener("click", showHelp);
+  return b;
 }
 
 // 搭起整页；返回放内容的容器
@@ -77,7 +77,7 @@ export function shell({ active, title, eyebrow = "", day = null, f = {}, tools =
   const searchBtn = el("button", { type: "button", class: "tb-ic only-narrow", "aria-label": "搜索", "data-search-anchor": "" }, icon("search"));
   searchBtn.addEventListener("click", () => openSearch(searchBtn));
   const tb = el("header", { class: "tb" }, menuBtn, el("span", { class: "tb-title", "aria-hidden": "true", text: title }),
-    el("div", { class: "tb-r" }, tools, searchBtn));
+    el("div", { class: "tb-r" }, tools, themeButton(), keysBtn(), searchBtn));
   const large = el("div", { class: "large" }, el("p", { class: "eyebrow", text: eyebrow }), el("h1", { text: title }), extra);
   $.content = el("div", { class: "content" });
   app.replaceChildren(el("div", { class: "shell" }, scrim, $.side,

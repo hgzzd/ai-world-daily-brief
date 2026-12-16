@@ -1,7 +1,8 @@
 // 入口：按网址分页面，处理筛选变化和"跳到某条"。
 import { el, S, boot, route, hrefDay, syncMarks } from "./core.js";
 import { stopSpy } from "./widgets.js";
-import { renderDay, renderStars, refresh, focus } from "./daily.js";
+import { renderDay, renderStars, refresh, focus, wireCards } from "./daily.js";
+import "./keys.js";
 import { renderWeekly, renderJudgments, renderSources } from "./pages.js";
 
 const VIEWS = { day: renderDay, stars: renderStars, weekly: renderWeekly, judgments: renderJudgments, sources: renderSources };
@@ -28,6 +29,7 @@ function after() {
   history.replaceState(null, "", hrefDay(S.day.date, r.params));
   requestAnimationFrame(() => focus(id));
 }
+wireCards(document.getElementById("app"));
 window.addEventListener("hashchange", go);
 window.addEventListener("filters", () => { const r = route(); if (r.view === "day") { refresh(r); after(); } });
 go();
