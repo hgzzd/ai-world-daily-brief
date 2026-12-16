@@ -112,9 +112,15 @@ export function spring({ from, to, velocity = 0, response = 0.35, damping = 1, o
 export function project(v, rate = 0.998) { return (v / 1000) * rate / (1 - rate); }
 
 const running = new WeakMap();
-// 出现 / 消失：透明度加轻微缩放，从触发它的地方展开；减少动态效果时只淡入淡出
-export function presence(node, show, { origin, scale = 0.96, y = 0, onHidden } = {}) {
+// 出现 / 消失：透明度加轻微缩放，从触发它的地方展开；减少动态效果时只淡入淡出。instant：键盘触发的，直接出现、直接消失
+export function presence(node, show, { origin, scale = 0.96, y = 0, onHidden, instant = false } = {}) {
   const prev = running.get(node);
+  if (instant) {
+    prev?.stop(); running.delete(node);
+    node.style.opacity = show ? "1" : "0"; node.style.transform = "";
+    if (show) node.hidden = false; else { node.hidden = true; onHidden?.(); }
+    return;
+  }
   const start = prev ? prev.value : (show ? 0 : 1);
   const vel = prev ? prev.velocity : 0;
   prev?.stop();
