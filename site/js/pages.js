@@ -9,7 +9,7 @@ const list = items => el("ul", { class: "plain" }, items.map(x => el("li", {}, x
 
 // ---------- 周报 ----------
 export async function renderWeekly(r) {
-  if (!S.weekly.length) { fill(shell({ active: "weekly", title: "周报" }), notice("还没有周报。每周一早上生成第一份。")); return; }
+  if (!S.weekly.length) { fill(shell({ active: "weekly", title: "周报" }), notice("还没有周报。每周一下午生成第一份。")); return; }
   const id = r.id && S.weekly.includes(r.id) ? r.id : S.weekly[0];
   const w = await api(`/api/weekly/${id}`);
   const pick = el("select", { class: "tb-select", "aria-label": "选择周" }, S.weekly.map(x => el("option", { value: x, selected: x === id }, x)));

@@ -46,9 +46,9 @@ function statusBanner(st) {
     return null;
   }
   const n = new Date(st.now);
-  if (n.getHours() * 60 + n.getMinutes() < 7 * 60 + 30) return null;  // 还没到点
+  if (n.getHours() * 60 + n.getMinutes() < 16 * 60 + 30) return null;  // 还没到点
   let msg;
-  if (!run) msg = "今天 7 点的简报还没开始生成。多半是 Claude App 没开，或者电脑在睡眠；打开 App 后会自动补跑。";
+  if (!run) msg = "今天下午 4 点的简报还没开始生成。多半是 Claude App 没开，或者电脑在睡眠；打开 App 后会自动补跑。";
   else if (run.brief && !run.brief.ok) msg = `今天的简报卡在最后一步（${t(run.brief.at)}）：${(run.brief.errors || [])[0] || "未知错误"}`;
   else if (run.select && !run.select.ok) msg = `今天的简报卡在挑选这一步（${t(run.select.at)}）：${(run.select.errors || [])[0] || "未知错误"}`;
   else if (run.fetch) msg = `今天 ${t(run.fetch.at)} 抓完了 ${run.fetch.items} 条候选，简报还没写完：可能还在写，也可能中途停了。`;
