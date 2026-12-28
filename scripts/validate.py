@@ -21,7 +21,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    BRIEFS, CANDIDATES, SOURCE_HISTORY, SOURCES, VALIDATION, load_json, read_jsonl, save_json, today,
+    BRIEFS, BUCKETS, CANDIDATES, MARKS, POOL, SOURCE_HISTORY, SOURCES, VALIDATION, load_json, read_jsonl, save_json,
+    today,
 )
 from prescreen import title_tokens  # noqa: E402
 
@@ -104,10 +105,15 @@ def check_week(a: dt.date, z: dt.date, fetch_wiki: bool = True) -> dict:
     brief_titles = [(title_tokens(s.get("original_title") or ""), it["title"])
                     for b in briefs.values() for it in brief_items(b) for s in it.get("sources", [])
                     if s.get("original_title")]
-    cand_titles = [(title_tokens(c["title"]), c["title"]) for cd in cands.values() for c in cd.get("items", [])]
+    all_c = [(d, c) for d, cd in sorted(cands.items()) for c in cd.get("items", [])]
+    cand_titles = [(title_tokens(c["title"]), c["title"]) for _, c in all_c if not c.get("title_only")]
+    # 抓到了、但模型只看到标题，或者只在白天收集到、没进候选
+    dim_titles = [(title_tokens(c["title"]), c["title"]) for _, c in all_c if c.get("title_only")]
+    dim_titles += [(title_tokens(r["title"]), r["title"]) for f in POOL.glob("*.jsonl")
+                   if a.isoformat() <= f.stem <= z.isoformat() for r in read_jsonl(f)]
 
     # 1) 维基百科时事对照
-    wiki = {"days": [], "events": 0, "in_brief": 0, "in_candidates": 0, "not_in_candidates": 0, "error": ""}
+    wiki = {"days": [], "events": 0, "in_brief": 0, "in_candidates": 0, "title_only": 0, "not_in_candidates": 0, "error": ""}
     if fetch_wiki:
         day = a
         while day <= z and day.isoformat() < today():
@@ -124,8 +130,9 @@ def check_week(a: dt.date, z: dt.date, fetch_wiki: bool = True) -> dict:
                     wiki["in_brief"] += 1
                     continue
                 cand_hit = _match(tk, cand_titles)
-                wiki["in_candidates" if cand_hit else "not_in_candidates"] += 1
-                rows.append(dict(ev, candidate=cand_hit))
+                dim_hit = None if cand_hit else _match(tk, dim_titles)
+                wiki["in_candidates" if cand_hit else "title_only" if dim_hit else "not_in_candidates"] += 1
+                rows.append(dict(ev, candidate=cand_hit, title_only=dim_hit))
             wiki["events"] += len(evs)
             wiki["days"].append({"date": day.isoformat(), "missed": rows})
             day += dt.timedelta(days=1)
@@ -137,6 +144,25 @@ def check_week(a: dt.date, z: dt.date, fetch_wiki: bool = True) -> dict:
                        for d, cd in sorted(cands.items()) for c in cd.get("items", [])
                        if c["source_id"] in official and c["link"] not in used_urls
                        and "有更新" not in c["title"]]
+
+    # AIHOT 选了、简报没有的：按链接和中文标题粗配
+    zh_titles = [(title_tokens(it["title"]), it["title"]) for b in briefs.values() for it in brief_items(b)]
+    picks = {c["link"]: (d, c) for d, c in all_c if c["source_id"] == "aihot" or (c.get("extra") or {}).get("aihot_url")}
+    missed = [{"date": d, "source": c["source"], "title": c["title"], "url": u} for u, (d, c) in picks.items()
+              if u not in used_urls and not _match(title_tokens(c["title"]), zh_titles + brief_titles)]
+    aihot = {"seen": len(picks), "in_brief": len(picks) - len(missed), "missed": missed}
+
+    # 各块点开率：打开过快速查看、原文或来源的都算
+    marks = (load_json(MARKS, {}) or {}).get("read") or {}
+    rate: dict[str, list[int]] = {}
+    for d, b in briefs.items():
+        for key in ("headlines", "ai", "world"):
+            for it in b.get(key) or []:
+                n = rate.setdefault(it.get("bucket") or "", [0, 0])
+                n[0] += it["id"] in (marks.get(d) or [])
+                n[1] += 1
+    read_rate = [{"bucket": k, "name": BUCKETS[k][1], "section": BUCKETS[k][0], "read": rate[k][0], "total": rate[k][1]}
+                 for k in BUCKETS if k in rate]
 
     # 3) 预筛命中率
     picked = sum((b.get("stats") or {}).get("prescreen", {}).get("picked", 0) for b in briefs.values())
@@ -156,7 +182,7 @@ def check_week(a: dt.date, z: dt.date, fetch_wiki: bool = True) -> dict:
     broken = [{"id": k, "name": names.get(k, k), **v} for k, v in hist.items() if v["fails"] >= max(2, v["runs"] / 2)]
     silent = [{"id": k, "name": names.get(k, k), **v} for k, v in hist.items()
               if v["runs"] >= 3 and v["items"] == 0 and v["fails"] == 0]
-    return {"wiki": wiki, "official_missed": official_missed,
+    return {"wiki": wiki, "official_missed": official_missed, "aihot": aihot, "read_rate": read_rate,
             "prescreen": {"picked": picked, "in_focus": in_focus},
             "source_health": {"sources": len(hist), "broken": broken, "silent": silent}}
 
@@ -165,7 +191,8 @@ def report_lines(r: dict, max_events: int = 80) -> list[str]:
     w = r["wiki"]
     out = ["", "## 漏报检查：对照维基百科时事门户",
            f"维基百科这一周记了 {w['events']} 件大事（不含体育）：按标题粗配，简报里有 {w['in_brief']} 件；"
-           f"候选里有但没选 {w['in_candidates']} 件；候选里根本没有 {w['not_in_candidates']} 件。粗配会有错，以你的判断为准。"]
+           f"候选里有但没选 {w['in_candidates']} 件；抓到了但没列全文 {w['title_only']} 件；"
+           f"哪里都没有 {w['not_in_candidates']} 件。粗配会有错，以你的判断为准。"]
     if w["error"]:
         out.append(f"（维基百科没抓全：{w['error']}）")
     n = 0
@@ -176,12 +203,18 @@ def report_lines(r: dict, max_events: int = 80) -> list[str]:
         for ev in d["missed"]:
             if n >= max_events:
                 break
-            tag = f"候选里有：{ev['candidate'][:60]}" if ev.get("candidate") else "候选里没有"
+            tag = (f"候选里有：{ev['candidate'][:60]}" if ev.get("candidate")
+                   else f"抓到了但没列全文：{ev['title_only'][:60]}" if ev.get("title_only") else "哪里都没有")
             out.append(f"- [{ev['category']}] {ev['text'][:220]}（{tag}）")
             n += 1
     om = r["official_missed"]
     out += ["", f"## AI 官方发布没进简报的（{len(om)} 条）"]
     out += [f"- {x['date']} {x['source']}：{x['title'][:100]}" for x in om[:40]] or ["（没有）"]
+    h = r["aihot"]
+    out += ["", f"## AIHOT 选了、简报没有的（它选的 {h['seen']} 条里，简报有 {h['in_brief']} 条）"]
+    out += [f"- {x['date']} {x['source']}：{x['title'][:100]}" for x in h["missed"][:40]] or ["（没有）"]
+    out += ["", "## 各块点开率（只供参考，不据此调比例）"]
+    out += [f"- {x['name']}：{x['total']} 条里点开 {x['read']} 条" for x in r["read_rate"]] or ["（没有数据）"]
     p = r["prescreen"]
     rate = f"{p['in_focus']}/{p['picked']}（{p['in_focus'] * 100 // p['picked']}%）" if p["picked"] else "还没有数据"
     out += ["", "## 预筛命中率", f"简报选用的候选里，落在粗分前 150 条的：{rate}。"]

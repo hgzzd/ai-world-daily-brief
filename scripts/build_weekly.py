@@ -19,7 +19,7 @@ from common import (  # noqa: E402
 from context import latest_votes, week_range  # noqa: E402
 import validate  # noqa: E402
 
-VERDICTS = ("选漏了", "信源没覆盖")
+VERDICTS = ("选漏了", "抓到了但没列全文", "信源没覆盖")
 
 
 def revert():
@@ -122,7 +122,7 @@ def main():
     misses = []
     for i, m in enumerate(draft.get("misses") or [], 1):
         if m.get("verdict") not in VERDICTS:
-            errors.append(f"漏报{i}：verdict 只能是 {'或'.join(VERDICTS)}")
+            errors.append(f"漏报{i}：verdict 只能是 {'、'.join(VERDICTS)}")
         if not (m.get("event") or "").strip():
             errors.append(f"漏报{i}：缺 event")
         misses.append({"date": str(m.get("date", ""))[:10], "event": (m.get("event") or "").strip()[:200],
@@ -153,8 +153,10 @@ def main():
     w_ = check["wiki"]
     out = {"week": week, "range": [a.isoformat(), z.isoformat()],
            "assessment_updates": updates, "misses": misses,
-           "validation": {"wiki": {k: w_[k] for k in ("events", "in_brief", "in_candidates", "not_in_candidates", "error")},
-                          "official_missed": len(check["official_missed"]), "prescreen": check["prescreen"]},
+           "validation": {"wiki": {k: w_[k] for k in ("events", "in_brief", "in_candidates", "title_only", "not_in_candidates", "error")},
+                          "official_missed": len(check["official_missed"]), "prescreen": check["prescreen"],
+                          "aihot": {k: check["aihot"][k] for k in ("seen", "in_brief")}},
+           "read_rate": check["read_rate"],
            "source_health": check["source_health"],
            "generated_at": now().isoformat(timespec="seconds"), "model": draft.get("model") or "",
            "summary": (draft.get("summary") or "").strip(), "trends": trends, "changes": changes,

@@ -29,6 +29,7 @@ export async function renderWeekly(r) {
       ? list(w.misses.map(m => [`${m.date ? fmtShort(m.date) + "：" : ""}${m.event} `, el("span", { class: "chip", text: m.verdict }), m.fix ? `　下次：${m.fix}` : ""]))
       : el("p", { text: "这周没发现重要的漏报。" }))),
     v ? sec("验证数据", "不靠我们自己判断的检查", el("div", { class: "group pad" }, list(validation(v)))) : null,
+    w.read_rate?.length ? sec("你点开了哪些", "只展示，不会自动改比例", el("div", { class: "group pad" }, list(readRate(w.read_rate)))) : null,
     h ? sec("信源健康", `这周有记录的 ${h.sources} 个信源`, el("div", { class: "group pad" }, list(health(h)))) : null,
     sec("根据你的反馈调了什么", `本周 ${st.up ?? 0} 次多来点、${st.down ?? 0} 次少来点`, el("div", { class: "group pad" },
       w.changes?.length ? list(w.changes.map(x => `${x.bucket_name}：占${x.section === "ai" ? " AI " : "世界"}的 ${x.old}% → ${x.new}%${x.reason ? `（${x.reason}）` : ""}`))
@@ -38,10 +39,15 @@ export async function renderWeekly(r) {
 function validation(v) {
   const wk = v.wiki || {}, p = v.prescreen || {};
   return [
-    `对照维基百科时事门户：这周记了 ${wk.events ?? "?"} 件大事（不含体育），按标题粗配，简报里有 ${wk.in_brief ?? "?"} 件，候选里有但没选 ${wk.in_candidates ?? "?"} 件，候选里根本没有 ${wk.not_in_candidates ?? "?"} 件。${wk.error ? "（维基百科没抓全）" : ""}`,
+    `对照维基百科时事门户：这周记了 ${wk.events ?? "?"} 件大事（不含体育），按标题粗配，简报里有 ${wk.in_brief ?? "?"} 件，候选里有但没选 ${wk.in_candidates ?? "?"} 件，${wk.title_only != null ? `抓到了但没列全文 ${wk.title_only} 件，` : ""}哪里都没有 ${wk.not_in_candidates ?? "?"} 件。${wk.error ? "（维基百科没抓全）" : ""}`,
     `AI 官方发布没进简报的：${v.official_missed ?? 0} 条。`,
+    v.aihot?.seen ? `对照 AIHOT 的精选：它选的 ${v.aihot.seen} 条里，简报有 ${v.aihot.in_brief} 条（按链接和标题粗配）。` : null,
     p.picked ? `预筛命中率：选用的 ${p.picked} 条候选里，${p.in_focus} 条在粗分前 150 条里（${Math.round(p.in_focus / p.picked * 100)}%）。` : "预筛命中率：还没有数据。",
-  ];
+  ].filter(Boolean);
+}
+function readRate(rows) {  // 各块点开了多少，从高到低
+  const pct = x => Math.round(x.read / x.total * 100);
+  return [...rows].sort((a, b) => pct(b) - pct(a)).map(x => `${x.name}（${x.section === "ai" ? "AI" : "世界"}）：${x.total} 条里点开 ${x.read} 条，${pct(x)}%`);
 }
 function health(h) {
   const broken = h.broken || [], silent = h.silent || [];
