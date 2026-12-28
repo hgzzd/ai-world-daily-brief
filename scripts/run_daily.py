@@ -4,12 +4,13 @@
   python3 scripts/run_daily.py           接着今天的进度往下跑（跑完的步骤不重来）
   python3 scripts/run_daily.py --force   不管今天试过几次，再试一次
 
-步骤：抓取 → 打分（模型）→ 挑选 → 读原文 → 写卡片（模型）→ 核对并生成网页。
-模型只在两步各调用一次；脚本查出错误，才把错误退给模型改，每步最多改 2 次。
+步骤：抓取 → 打分（模型，同时独立打两遍、取平均）→ 挑选 → 读原文 → 写卡片（模型）→ 核对并生成网页。
+模型一共调用三次；脚本查出错误，才把错误退给模型改，每步最多改 2 次。
 卡住时把原因写进 data/run_status.json（网页顶部会显示），并弹一条系统通知；下一次定时器会从卡住的那步接着跑。
 """
 from __future__ import annotations
 
+import concurrent.futures as cf
 import hashlib
 import json
 import subprocess
@@ -18,8 +19,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch_article  # noqa: E402
+import merge_scores  # noqa: E402
 from common import (  # noqa: E402
-    BRIEFS, BUCKETS, CANDIDATES, CREDIBILITY, DRAFTS, ROOT, RUN_STATUS, SCORE_DIMS, WEP, load_json, load_pirs,
+    BRIEFS, BUCKETS, CANDIDATES, CREDIBILITY, DRAFTS, ROOT, RUN_STATUS, SCORE_DIMS, WEIGHTS, WEP, load_json,
     now, save_json, set_run_status, today,
 )
 from llm import MODEL, LLMError, ask, login_expires, material  # noqa: E402
@@ -29,7 +31,8 @@ FIX_ROUNDS = 2      # 脚本查出错误后，最多让模型改几次
 MAX_TRIES = 3       # 同一步因为内容不合格失败这么多次，今天就不再自动试（登录、额度、断网不算）
 MIN_SOURCES = 0.5   # 抓到的信源不到一半，多半是断网，等下一轮再抓
 LONG_READS = 4      # 给几篇长一些的正文，供挑导读
-KIND_NAME = {"auth": "Claude 登录过期了，要重新登录", "limit": "Claude 额度用完了，恢复后会自动接着跑"}
+KIND_NAME = {"auth": "Claude 登录过期了，要重新登录", "limit": "Claude 额度用完了，恢复后会自动接着跑",
+             "offline": "连不上 Claude，多半是断网，恢复后会自动接着跑"}
 
 _INT = {"type": "integer", "minimum": 1, "maximum": 5}
 _STR = {"type": "string"}
@@ -114,12 +117,13 @@ def tries_left(job: str, step: str) -> bool:
     return n < MAX_TRIES or "--force" in sys.argv
 
 
-def ask_checked(job: str, step: str, system: str, user: str, schema: dict, save, check, merge) -> str:
-    """让模型写一份 JSON → 存下 → 脚本检查；有错就把错误退给它改。返回检查脚本的输出。"""
+def ask_checked(job: str, step: str, system: str, user: str, schema: dict, save, check, merge, first=None) -> str:
+    """让模型写一份 JSON → 存下 → 脚本检查；有错就把错误退给它改。返回检查脚本的输出。
+    first：第一版怎么来，不给就是问一次模型。"""
     if not tries_left(job, step):
         raise Stop(step, "gave_up", [f"今天已经试了 {MAX_TRIES} 次都不合格，不再自动试。要再试：python3 scripts/run_{job}.py --force"])
     try:
-        data = ask(step, system, user, schema)
+        data = first() if first else ask(step, system, user, schema)
         for left in range(FIX_ROUNDS, -1, -1):
             save(data)
             ok, out = check()
@@ -165,16 +169,42 @@ def picked_ok(date: str) -> bool:
     return scores.is_file() and hashlib.sha1(scores.read_bytes()).hexdigest() == picked.get("scores_sha")
 
 
+def score_events(system: str, user: str, valid: set[str]) -> dict:
+    """独立打两遍分，同时跑，互相看不见。有一遍没成（多半是额度），就用成了的那一遍，不耽误出简报。
+    只打一遍：把 config/weights.json 里 selection.score_runs 改成 1。"""
+    runs = ((load_json(WEIGHTS, {}) or {}).get("selection") or {}).get("score_runs", 2)
+
+    def once(n: int):
+        try:
+            return ask(f"打分{n}", system, user, SCORES_SCHEMA)["events"]
+        except LLMError as e:
+            return e
+
+    with cf.ThreadPoolExecutor(2) as ex:
+        got = list(ex.map(once, (1, 2) if runs == 2 else (1,)))
+    good = [g for g in got if not isinstance(g, LLMError)]
+    if not good:
+        raise got[0]
+    if len(good) == 1:
+        for g in got:
+            if isinstance(g, LLMError):
+                print(f"提醒：有一遍打分没成（{g}），今天只用一遍的分")
+        return {"runs": 1, "events": merge_scores.tidy(good[0], valid)}
+    return {"runs": 2, "events": merge_scores.merge(good[0], good[1], valid)}
+
+
 def step_score(date: str, context: str) -> None:
     if picked_ok(date):
         return
+    valid = {c["id"] for c in load_json(CANDIDATES / f"{date}.json")["items"]}
     system = (TASKS / "score.md").read_text("utf-8")
     user = (f"{context}\n\n{material('候选清单', (CANDIDATES / f'{date}.md').read_text('utf-8'))}\n\n"
             "读完上面全部候选，按说明交回打分清单。")
     out = ask_checked("daily", "打分", system, user, SCORES_SCHEMA,
                       save=lambda d: save_json(DRAFTS / f"{date}.scores.json", dict(d, model=MODEL)),
                       check=lambda: run("scripts/pick.py", date),
-                      merge=lambda old, new: {"events": merge_rows(old["events"], new["events"], "key")})
+                      merge=lambda old, new: dict(old, events=merge_rows(old["events"], new["events"], "key")),
+                      first=lambda: score_events(system, user, valid))
     print(next((ln for ln in out.splitlines() if ln.startswith("入选")), "挑选完成"))
 
 

@@ -2,7 +2,7 @@
 """抓取所有信源，生成当天的候选清单。只用 Python 标准库。
 
 用法：
-  python3 scripts/fetch.py             抓取上次运行以来（至少 26 小时、最多 72 小时）的新内容，
+  python3 scripts/fetch.py             抓取上一期简报以来（至少 26 小时、最多 72 小时）的新内容，
                                        写 data/candidates/<日期>.json 和 .md
   python3 scripts/fetch.py --collect   白天定时收集：只抓 RSS 和 AIHOT，新条目追加到 data/pool/，不出候选清单。
                                        很多订阅只保留最近十几个小时，一天只抓一次会漏；正式抓取时会合并这里的条目
@@ -24,6 +24,7 @@ import math
 import re
 import socket
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    BUCKETS, CANDIDATES, COLLECT_STATUS, DATA, POOL, SEEN, SNAPSHOTS, SOURCE_HISTORY, SOURCE_STATUS,
+    BRIEFS, BUCKETS, CANDIDATES, COLLECT_STATUS, POOL, SEEN, SNAPSHOTS, SOURCE_HISTORY, SOURCE_STATUS,
     SOURCES, WEIGHTS, X_WATCHLIST, append_jsonl, load_json, now, read_jsonl, save_json, set_run_status, today,
 )
 import prescreen  # noqa: E402
@@ -43,10 +44,10 @@ CHECK_MODE = False  # --check 时为 True：网页比对只读不存底稿
 FEED_UA = "Mozilla/5.0 (compatible; InfoBrief/0.1; personal feed reader)"
 BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-LAST_FETCH = DATA / "last_fetch.json"
 DEFAULT_MAX_ITEMS = 8
 SUMMARY_CHARS = 320
 COLLECT_KINDS = ("rss", "aihot")   # 白天收集哪几类：便宜、内容会滚走的
+MAX_TITLES = 40                    # 每个信源最多几条只列标题的，信源里可以用 max_titles 单独设
 POOL_KEEP_DAYS = 10                # 周报要回看上一周，多留几天
 TWEET_RE = re.compile(
     r"https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status(?:es)?/(\d{5,25})")
@@ -317,9 +318,42 @@ def parse_feed(data: bytes, naive_tz: dt.tzinfo = dt.timezone.utc) -> list[dict]
 CN_TZ = dt.timezone(dt.timedelta(hours=8))
 
 
+ANCHOR_RE = re.compile(r"""<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", re.S | re.I)
+
+
+def plain_title(t: str) -> str:
+    """只留字母、数字和汉字，用来比两个标题是不是同一个。"""
+    return re.sub(r"[\W_]+", "", clean_text(prescreen.SUFFIX.sub("", t))).lower()
+
+
+def direct_links(src: dict) -> dict[str, str]:
+    """网站自己的列表页（list_urls）上，标题 → 文章地址。Google 新闻只给跳转链接，靠它换成能读的原文地址。"""
+    out: dict[str, str] = {}
+    for i, u in enumerate(src["list_urls"]):
+        if i:
+            time.sleep(src.get("crawl_delay", 1))  # 同一个网站别连着抓
+        try:
+            page = get(u).decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001  列表页抓不到，不影响订阅本身
+            continue
+        for href, text in ANCHOR_RE.findall(page):
+            t = plain_title(text)
+            if len(t) >= 10:
+                out.setdefault(t, urllib.parse.urljoin(u, html.unescape(href)))
+    return out
+
+
 def fetch_rss(src: dict, cutoff: dt.datetime) -> list[dict]:
     # 中文站不带时区的时间按北京时间算
-    return parse_feed(get(src["url"]), CN_TZ if src.get("lang") == "zh" else dt.timezone.utc)
+    out = parse_feed(get(src["url"]), CN_TZ if src.get("lang") == "zh" else dt.timezone.utc)
+    if src.get("list_urls") and not CHECK_MODE:
+        links = direct_links(src)
+        for e in out:
+            t = plain_title(e["title"])
+            u = links.get(t) or (next((u for k, u in links.items() if t in k), None) if len(t) >= 10 else None)
+            if u:
+                e["extra"].update(original_url=u, direct=True)
+    return out
 
 
 def fetch_hn(src: dict, cutoff: dt.datetime) -> list[dict]:
@@ -700,6 +734,36 @@ def run_source(src: dict, cutoff: dt.datetime):
         return src, None, f"{type(e).__name__}: {str(e)[:160]}"
 
 
+def run_all(sources: list[dict], cutoff: dt.datetime) -> list[tuple]:
+    """抓全部信源。没抓到的隔 20 秒慢一点再抓一遍：网络一抖常常几十个一起失败，过一会儿就好。"""
+    with cf.ThreadPoolExecutor(max_workers=12) as ex:
+        results = list(ex.map(lambda s: run_source(s, cutoff), sources))
+    again = [i for i, (_, _, err) in enumerate(results) if err and not re.search(r"HTTP Error 40[134]", err)]
+    if again and len(again) < len(sources):  # 全都失败是断网，不用等
+        time.sleep(20)
+        with cf.ThreadPoolExecutor(max_workers=4) as ex:
+            for i, res in zip(again, ex.map(lambda i: run_source(sources[i], cutoff), again)):
+                results[i] = res
+    return results
+
+
+def thin_titles(items: list[dict], caps: dict[str, int]) -> list[dict]:
+    """只列标题的条目，每个信源最多留 max_titles 条：按时间均匀地留，早上和晚上的都看得到。
+    两家以上在报的不在这里删（它们已经升为全文，或者是给归组用的后备）。"""
+    by: dict[str, list[dict]] = {}
+    for it in items:
+        if it["title_only"] and it["cluster_size"] < 2:
+            by.setdefault(it["source_id"], []).append(it)
+    drop = set()
+    for sid, lst in by.items():
+        cap = caps.get(sid, MAX_TITLES)
+        if len(lst) > cap:
+            lst.sort(key=lambda x: x["published"] or "")
+            keep = {round(i * (len(lst) - 1) / max(cap - 1, 1)) for i in range(cap)}
+            drop |= {id(it) for i, it in enumerate(lst) if i not in keep}
+    return [it for it in items if id(it) not in drop]
+
+
 def fmt_age(hours: float | None) -> str:
     if hours is None:
         return "时间未知"
@@ -737,14 +801,24 @@ def load_pool(since: dt.datetime) -> dict[str, list[dict]]:
     return out
 
 
+def keep_diff(src: dict, entries: list[dict], collected: list[dict], t_now: dt.datetime) -> None:
+    """网页比对一抓就更新底稿，同一处改动只会出现一次。存进 pool，免得这次没出成简报就丢了。"""
+    have = {e["link"] for e in collected}
+    for e in entries:
+        if e["link"] not in have:
+            append_jsonl(POOL / f"{today()}.jsonl", {
+                "source_id": src["id"], "collected_at": iso(t_now), "title": e["title"], "link": e["link"],
+                "summary": clean_text(e["summary"], src.get("summary_chars", SUMMARY_CHARS)),
+                "published": iso(e["published"]), "extra": e["extra"]})
+
+
 def collect(sources: list[dict]) -> None:
-    """白天的定时收集。只追加 data/pool/<日期>.jsonl，不动 seen.json、网页底稿和 last_fetch.json。"""
+    """白天的定时收集。只追加 data/pool/<日期>.jsonl，不动 seen.json 和网页底稿。"""
     t_now = now()
     cutoff = t_now - dt.timedelta(hours=72)
     sources = [s for s in sources if s.get("kind", "rss") in COLLECT_KINDS]
     have = {(sid, e["link"]) for sid, es in load_pool(t_now - dt.timedelta(days=POOL_KEEP_DAYS)).items() for e in es}
-    with cf.ThreadPoolExecutor(max_workers=12) as ex:
-        results = list(ex.map(lambda s: run_source(s, cutoff), sources))
+    results = run_all(sources, cutoff)
     n, failed = 0, []
     path = POOL / f"{today()}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -810,24 +884,23 @@ def main():
         return collect(sources)
 
     t_now = now()
-    last = load_json(LAST_FETCH, {}) or {}
+    date = today()
+    # 从上一期出成的简报算起：中间哪天抓了但没出成（断网、额度用完），那天的条目还算新的
+    last_brief = max((p.stem for p in BRIEFS.glob("*.json") if p.stem < date), default="")
+    last_at = (load_json(CANDIDATES / f"{last_brief}.json", {}) or {}).get("generated_at")
     if args.hours:
         hours = args.hours
-    elif last.get("at"):
-        gap = (t_now - dt.datetime.fromisoformat(last["at"])).total_seconds() / 3600
+    elif last_at:
+        gap = (t_now - dt.datetime.fromisoformat(last_at)).total_seconds() / 3600
         hours = min(max(gap + 2, 26), 72)
     else:
         hours = 30
     cutoff = t_now - dt.timedelta(hours=hours)
-    date = today()
 
     seen: dict = load_json(SEEN, {}) or {}
     status_all: dict = load_json(SOURCE_STATUS, {}) or {}
 
-    results = []
-    with cf.ThreadPoolExecutor(max_workers=12) as ex:
-        for res in ex.map(lambda s: run_source(s, cutoff), sources):
-            results.append(res)
+    results = run_all(sources, cutoff)
 
     pool = {} if args.check else load_pool(cutoff)
     items, tweet_raw, aihot_tweets = [], [], {}
@@ -840,7 +913,12 @@ def main():
             status_all[src["id"]] = st
             report.append((src, st))
             continue
-        live = {e.get("link") for e in entries or []}
+        live = {e.get("link"): e for e in entries or []}
+        for e in collected:  # 白天对上过的原文地址，现在列表页上可能已经没有了
+            if e["link"] in live and e["extra"].get("direct"):
+                live[e["link"]].setdefault("extra", {}).update(e["extra"])
+        if src.get("kind") == "page_diff" and not args.check:
+            keep_diff(src, entries or [], collected, t_now)
         entries = (entries or []) + [e for e in collected if e["link"] not in live]  # 白天收集到、现在已经滚走的
         st["total"] = len(entries)
         dated = [e["published"] for e in entries if e.get("published")]
@@ -865,7 +943,7 @@ def main():
             if ref and ref < cutoff:
                 continue
             first = seen.get(link)
-            if src.get("kind") != "polymarket" and first and first < date:
+            if src.get("kind") != "polymarket" and first and first <= last_brief:
                 continue
             kept.append((e, pub))
         if src.get("kind") not in ("hn", "hf_papers", "polymarket", "github_trending") \
@@ -882,7 +960,7 @@ def main():
             if src["id"] == "aihot" and tweet_id(e["link"]):
                 aihot_tweets[tweet_id(e["link"])] = TWEET_RE.match(e["link"]).group(1)
             items.append({
-                "title_only": i >= cap,
+                "title_only": i >= cap, "backup": bool(src.get("backup")),
                 "source_id": src["id"], "source": e.get("source_name") or src["name"], "type": src["type"],
                 "lang": src["lang"], "bucket_hint": src.get("bucket", "auto"),
                 "title": clean_text(e["title"], 200), "link": e["link"],
@@ -896,7 +974,7 @@ def main():
     if not args.check and (tweet_raw or aihot_tweets):
         tweets, tweet_status = enrich_tweets(tweet_raw, cutoff, keep=aihot_tweets)
         for t in tweets:
-            if seen.get(t["link"], date) < date:
+            if seen.get(t["link"], date) <= last_brief:
                 continue
             pub = t["published"]
             items.append({
@@ -939,6 +1017,12 @@ def main():
     pcfg = (load_json(WEIGHTS, {}) or {}).get("prescreen", {})
     pre = prescreen.annotate(items, pcfg.get("focus_max", prescreen.FOCUS_MAX))
     pre["cut"] = bool(pcfg.get("cut", False))
+    # 后备信源只用来数几家在报、给读不到的报道当替代原文：没有第二家在报的不列
+    spare = [it for it in items if it.get("backup") and it["cluster_size"] < 2]
+    items = [it for it in items if not (it.get("backup") and it["cluster_size"] < 2)]
+    n_all = len(items)
+    items = thin_titles(items, {s["id"]: s["max_titles"] for s in sources if s.get("max_titles")})
+    pre.update(total=len(items), thinned=n_all - len(items), title_only=sum(it["title_only"] for it in items))
     order = list(BUCKETS) + ["auto"]
     items.sort(key=lambda x: (order.index(x["bucket_hint"]) if x["bucket_hint"] in order else 99,
                               x["title_only"], not x["must"], -x["score"]))
@@ -955,18 +1039,18 @@ def main():
         "date": date, "generated_at": t_now.isoformat(timespec="seconds"),
         "window_hours": round(hours, 1), "sources_total": len(report), "sources_ok": ok_sources,
         "tweets": tweet_status, "prescreen": pre, "items": items,
+        "backup": [{k: it[k] for k in ("source_id", "source", "title", "summary", "link", "published")} for it in spare],
         "failed_sources": [{"id": s["id"], "name": s["name"], "error": st["error"]}
                            for s, st in report if not st["ok"]],
     }
     save_json(CANDIDATES / f"{date}.json", out)
     write_markdown(out)
-    save_json(LAST_FETCH, {"at": t_now.isoformat(timespec="seconds")})
     if not args.only:
         set_run_status("fetch", {"ok": ok_sources > 0, "items": len(items), "sources_ok": ok_sources,
                                  "sources_total": len(report),
                                  "failed": [f"{s['name']}：{st['error'][:60]}" for s, st in report if not st["ok"]][:15]})
     zh = sum(1 for it in items if it["lang"] == "zh")
-    print(f"完成：{len(items)} 条候选（其中只列标题 {pre['title_only']} 条；中文 {zh} 条，同一事件 {pre['clusters']} 组），"
+    print(f"完成：{len(items)} 条候选（其中只列标题 {pre['title_only']} 条，另有 {pre['thinned']} 条太多没列；中文 {zh} 条，同一事件 {pre['clusters']} 组），"
           f"{ok_sources}/{len(report)} 个信源能用，窗口 {hours:.0f} 小时，推文 {tweet_status['kept']} 条"
           f"（关注名单 {tweet_status.get('watch_kept', 0)} 条）。")
     print(f"清单：{CANDIDATES / (date + '.md')}")
@@ -1005,7 +1089,7 @@ def write_markdown(out: dict) -> None:
                 else "领域待判断（社媒、汇总、热帖）"
             lines += ["", f"## {name}（{b}）", ""]
         tags = f" | 同一事件 {it['cluster']} · {it['cluster_size']} 家在报" if it.get("cluster") else ""
-        if "news.google.com" in it["link"]:
+        if "news.google.com" in it["link"] and not (it.get("extra") or {}).get("direct"):
             pub = (it.get("extra") or {}).get("publisher_url", "")
             tags += f" | 经 Google 新闻跳转{'，原文在 ' + pub if pub else ''}，读不到原文"
         star = "★ " if it.get("must") else ""
