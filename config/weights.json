@@ -1,8 +1,8 @@
 {
   "_说明": "比例：sections 是 AI 和世界各占全部快讯的百分比；buckets 是每块占所在板块的百分比（每个板块加起来是 100）。每周一由周报任务按反馈微调，每块每周最多变 5 个百分点。",
   "sections": {
-    "ai": 60,
-    "world": 40
+    "ai": 70,
+    "world": 30
   },
   "daily_items": 20,
   "wildcards_per_day": 2,

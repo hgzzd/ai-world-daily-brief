@@ -337,8 +337,8 @@
     },
     {
       "id": "geekpark",
-      "name": "极客公园",
-      "url": "https://www.geekpark.net/rss",
+      "name": "极客公园（经 Google 新闻）",
+      "url": "https://news.google.com/rss/search?q=when:2d+site:geekpark.net&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
       "kind": "rss",
       "type": "精选",
       "lang": "zh",
@@ -1483,6 +1483,17 @@
       "bucket": "ai_models",
       "enabled": true,
       "summary_chars": 600
+    },
+    {
+      "id": "aihot",
+      "name": "AIHOT 精选",
+      "url": "https://aihot.news/api/v1/items?mode=selected&window=7d&limit=100",
+      "kind": "aihot",
+      "type": "精选",
+      "lang": "zh",
+      "bucket": "auto",
+      "enabled": true,
+      "max_items": 40
     }
   ]
 }
