@@ -394,7 +394,8 @@
       "type": "一手",
       "lang": "en",
       "bucket": "w_geo",
-      "enabled": true
+      "enabled": true,
+      "max_titles": 80
     },
     {
       "id": "ap-world",
@@ -404,7 +405,8 @@
       "type": "一手",
       "lang": "en",
       "bucket": "w_geo",
-      "enabled": true
+      "enabled": true,
+      "max_titles": 80
     },
     {
       "id": "aljazeera",
@@ -984,7 +986,11 @@
       "lang": "zh",
       "bucket": "ai_compute",
       "enabled": true,
-      "max_items": 6
+      "max_items": 6,
+      "list_urls": [
+        "https://www.laoyaoba.com/",
+        "https://www.laoyaoba.com/jwnews"
+      ]
     },
     {
       "id": "the-information",
@@ -1109,7 +1115,12 @@
       "lang": "zh",
       "bucket": "w_geo",
       "enabled": true,
-      "max_items": 6
+      "max_items": 6,
+      "list_urls": [
+        "https://www.zaobao.com.sg/realtime/world",
+        "https://www.zaobao.com.sg/realtime/china"
+      ],
+      "crawl_delay": 10
     },
     {
       "id": "caixin",
@@ -1120,7 +1131,12 @@
       "lang": "zh",
       "bucket": "w_econ",
       "enabled": true,
-      "max_items": 6
+      "max_items": 6,
+      "list_urls": [
+        "https://www.caixin.com/",
+        "https://economy.caixin.com/",
+        "https://international.caixin.com/"
+      ]
     },
     {
       "id": "yicai",
@@ -1154,7 +1170,11 @@
       "lang": "zh",
       "bucket": "w_ideas",
       "enabled": true,
-      "title_exclude": "^思想(市场|新闻)_"
+      "title_exclude": "^思想(市场|新闻)_",
+      "list_urls": [
+        "https://www.thepaper.cn/list_25483",
+        "https://www.thepaper.cn/channel_25952"
+      ]
     },
     {
       "id": "douban-books",
@@ -1493,6 +1513,54 @@
       "lang": "zh",
       "bucket": "auto",
       "enabled": true,
+      "max_items": 40
+    },
+    {
+      "id": "guardian-world",
+      "name": "卫报 · 国际",
+      "url": "https://www.theguardian.com/world/rss",
+      "kind": "rss",
+      "type": "精选",
+      "lang": "en",
+      "bucket": "w_geo",
+      "enabled": true,
+      "backup": true,
+      "max_items": 40
+    },
+    {
+      "id": "pbs-world",
+      "name": "PBS NewsHour · 国际",
+      "url": "https://www.pbs.org/newshour/feeds/rss/world",
+      "kind": "rss",
+      "type": "精选",
+      "lang": "en",
+      "bucket": "w_geo",
+      "enabled": true,
+      "backup": true,
+      "max_items": 40
+    },
+    {
+      "id": "france24",
+      "name": "法兰西 24（英文）",
+      "url": "https://www.france24.com/en/rss",
+      "kind": "rss",
+      "type": "精选",
+      "lang": "en",
+      "bucket": "w_geo",
+      "enabled": true,
+      "backup": true,
+      "max_items": 40
+    },
+    {
+      "id": "cbs-world",
+      "name": "CBS News · 国际",
+      "url": "https://www.cbsnews.com/latest/rss/world",
+      "kind": "rss",
+      "type": "精选",
+      "lang": "en",
+      "bucket": "w_geo",
+      "enabled": true,
+      "backup": true,
       "max_items": 40
     }
   ]

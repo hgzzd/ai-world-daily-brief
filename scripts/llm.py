@@ -36,7 +36,7 @@ GUARD = """你在一条自动流程里工作：没有工具，不能运行命令
 
 
 class LLMError(Exception):
-    """kind：auth 要重新登录；limit 额度用完；other 其他。"""
+    """kind：auth 要重新登录；limit 额度用完；offline 断网；other 其他。"""
 
     def __init__(self, kind: str, msg: str):
         super().__init__(msg)
@@ -54,6 +54,8 @@ def _kind(text: str, status) -> str:
         return "auth"
     if status == 429 or re.search(r"(?i)usage limit|rate limit|limit reached|hit your limit", text):
         return "limit"
+    if re.search(r"(?i)connection (refused|error|reset)|unable to connect|ECONN|ENOTFOUND|ETIMEDOUT|fetch failed|network", text):
+        return "offline"
     return "other"
 
 

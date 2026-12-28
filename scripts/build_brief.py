@@ -118,7 +118,8 @@ def main():
             if c["link"] in seen_links:
                 continue
             seen_links.add(c["link"])
-            out.append({"source_id": c["source_id"], "name": c["source"], "url": c["link"],
+            url = ex_["original_url"] if (ex_ := c.get("extra") or {}).get("direct") else c["link"]
+            out.append({"source_id": c["source_id"], "name": c["source"], "url": url,
                         "type": c["type"], "lang": c["lang"],
                         "original_title": (c.get("extra") or {}).get("original_title") or c["title"],
                         "published": c.get("published")})
@@ -165,7 +166,7 @@ def main():
             return None
         c = source_of(url, ids)
         host = url.split("/")[2] if "//" in url else ""
-        via_aggregator = bool(c) and c.get("link") != url  # 原文链接是从 Techmeme 这类汇总里取出来的
+        via_aggregator = bool(c) and c.get("link") != url and not (c.get("extra") or {}).get("direct")  # 原文链接是从 Techmeme 这类汇总里取出来的
         if kind_override:
             if kind_override not in ORIGINAL_KINDS:
                 errors.append(f"{where}：original_kind 只能是 {'、'.join(ORIGINAL_KINDS)}")

@@ -88,7 +88,9 @@ def annotate(items: list[dict], focus_max: int = FOCUS_MAX) -> dict:
         size = outlets([items[i] for i in g])
         for i in g:
             items[i]["cluster"], items[i]["cluster_size"] = f"e{n}", size
-            if size >= 2:
+            if items[i].get("backup"):  # 后备信源只列标题：它是用来数几家在报、当替代原文的
+                items[i]["title_only"] = True
+            elif size >= 2:
                 items[i]["title_only"] = False
     for it in items:
         ex = it.get("extra") or {}

@@ -5,6 +5,7 @@
 
 模型只管给事件打分，谁进简报由本脚本按 config/weights.json 的 selection 段决定：
 - 总分：按事件所在领域组的权重，把 6 项分加权（满分 5），再加 feedback_step × feedback。
+  打两次分时，只有一次提到的事件（solo）扣 solo_penalty。
   同分依次比：质量 → 可信度 → 来源数。
 - 门槛：可信度 1 不选；可信度不到 headline_min_credibility 不能当要闻；总分低于 min_total 不选。
 - 要闻：总分前 3。
@@ -55,10 +56,12 @@ def load_config(w: dict) -> dict:
 
 
 def score_event(ev: dict, cfg: dict) -> None:
-    """给事件加上 _group、_raw（不算反馈的总分）、_total。"""
+    """给事件加上 _group、_raw（不算反馈的总分）、_total。两次打分的平均可以是半分。"""
     gid = cfg["_owner"][ev["bucket"]]
     ws = cfg["groups"][gid]["weights"]
     raw = sum(ws[d] * ev["scores"][d] for d in SCORE_DIMS) / 100
+    if ev.get("solo"):
+        raw -= cfg.get("solo_penalty", 0)
     ev["_group"] = gid
     ev["_raw"] = round(raw, 2)
     ev["_total"] = round(raw + cfg.get("feedback_step", 0.25) * ev.get("feedback", 0), 2)
@@ -99,8 +102,8 @@ def check_events(data: dict, cand: dict, cfg: dict) -> tuple[list[dict], list[st
         if ev.get("bucket") not in BUCKETS:
             errors.append(f"{where}：bucket「{ev.get('bucket')}」不对，只能是 {', '.join(BUCKETS)}")
         sc = ev.get("scores") or {}
-        bad = [k for k in SCORE_KEYS if not (isinstance(sc.get(k), int) and not isinstance(sc.get(k), bool)
-                                             and 1 <= sc[k] <= 5)]
+        bad = [k for k in SCORE_KEYS if not (isinstance(sc.get(k), (int, float)) and not isinstance(sc.get(k), bool)
+                                             and 1 <= sc[k] <= 5 and sc[k] * 2 == int(sc[k] * 2))]
         if bad:
             errors.append(f"{where}：scores 里 {', '.join(bad)} 要是 1–5 的整数（一共 {len(SCORE_KEYS)} 项："
                           f"{', '.join(SCORE_KEYS)}）")
@@ -292,7 +295,8 @@ def main():
 
     n = len(role)
     print(f"入选 {n} 条：要闻 {len(heads)}、AI 快讯 {len(lists['ai'])}、世界快讯 {len(lists['world'])}"
-          f"（其中破圈 {len(wilds)}）。打分清单 {len(events)} 个事件。")
+          f"（其中破圈 {len(wilds)}）。打分清单 {len(events)} 个事件"
+          + (f"，两遍都提到的 {sum(not e.get('solo') for e in events)} 个。" if data.get("runs") == 2 else "。"))
     show = lambda ev: (f"- {ev['key']} [{ev['_total']:.2f}] {ev['label']}"  # noqa: E731
                        f"（{BUCKETS[ev['bucket']][1]}{'，破圈' if role.get(ev['key']) == 'wildcard' else ''}"
                        f"{'，可信度 2 要标未证实' if ev['scores'][CREDIBILITY] == 2 else ''}）")

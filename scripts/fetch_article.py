@@ -25,6 +25,7 @@ from common import (  # noqa: E402
     ARTICLES, CANDIDATES, DRAFTS, append_jsonl, is_paywalled, load_json, now, today,
 )
 from fetch import get  # noqa: E402
+from prescreen import title_tokens  # noqa: E402
 
 SKIP = {"script", "style", "nav", "footer", "header", "aside", "form", "noscript", "svg", "figure", "button"}
 KEEP = {"p", "h1", "h2", "h3", "li", "blockquote", "pre"}
@@ -40,6 +41,7 @@ class Extract(HTMLParser):
         self.skip = 0
         self.article = 0
         self.cur: list[str] | None = None
+        self.para = 0  # 有的网站（纽约时报中文网）用 <div class="article-paragraph"> 当段落：记住套了几层
         self.title = ""
         self.in_title = False
         self.all: list[str] = []
@@ -52,7 +54,12 @@ class Extract(HTMLParser):
             self.article += 1
         elif tag == "title":
             self.in_title = True
-        elif tag in KEEP and not self.skip:
+        elif tag == "div" and self.para:
+            self.para += 1
+        elif tag == "div" and not self.skip and self.cur is None and re.search(
+                r"(^|\s)[\w-]*paragraph(\s|$)", dict(attrs).get("class") or ""):
+            self.para, self.cur = 1, []
+        elif tag in KEEP and not self.skip and not self.para:
             self.cur = []
 
     def handle_endtag(self, tag):
@@ -62,7 +69,15 @@ class Extract(HTMLParser):
             self.article -= 1
         elif tag == "title":
             self.in_title = False
-        elif tag in KEEP and self.cur is not None:
+        elif tag == "div" and self.para:
+            self.para -= 1
+            if not self.para:
+                self.flush(tag)
+        elif tag in KEEP and self.cur is not None and not self.para:
+            self.flush(tag)
+
+    def flush(self, tag):
+        if self.cur is not None:
             txt = re.sub(r"\s+", " ", "".join(self.cur)).strip()
             if len(txt) > 30 or (tag.startswith("h") and txt):
                 (self.art if self.article else self.all).append(txt)
@@ -114,6 +129,8 @@ def record(r: dict, date: str, event: str | None = None) -> None:
 
 def note(r: dict) -> str:
     bits = [f"正文 {r['chars']} 字", f"约 {r['minutes']} 分钟"]
+    if r.get("standin"):
+        bits.insert(0, f"替代原文，{r['standin']}的报道；先核对是不是同一件事，不是就当没读到")
     if r["paywall"]:
         bits.append("付费网站")
     if r["partial"]:
@@ -137,7 +154,7 @@ def candidate_urls(ids: list[str], by_id: dict) -> list[str]:
 
 def read_event(key: str, urls: list[str], date: str) -> tuple[str, dict | None, list[str]]:
     tried, best = [], None
-    for u in urls[:3]:
+    for u in urls[:5]:
         try:
             r = read(u, date)
         except Exception as e:  # noqa: BLE001
@@ -151,14 +168,39 @@ def read_event(key: str, urls: list[str], date: str) -> tuple[str, dict | None, 
     return key, best, tried
 
 
+def standins(ids: list[str], by_id: dict, backup: list[dict]) -> list[dict]:
+    """读不到原文时，找别家公开报道的同一件事：标题里一半以上的词出现在对方的标题和摘要里。最像的 2 篇。"""
+    titles = [title_tokens(by_id[c]["title"]) for c in ids if c in by_id and by_id[c]["lang"] == "en"]
+    pool = [c for c in list(by_id.values()) + backup if c["id" if "id" in c else "link"] not in ids
+            and candidate_urls(["x"], {"x": {"type": "精选", **c}}) and not is_paywalled(c["link"])]
+    scored = []
+    for c in pool:
+        text = title_tokens(f"{c['title']} {c['summary'][:200]}")
+        best = max((len(t & text) / len(t) for t in titles if len(t & text) >= 3), default=0)
+        if best >= 0.5:
+            scored.append((best, c))
+    return [c for _, c in sorted(scored, key=lambda x: -x[0])[:2]]
+
+
 def read_events(date: str, keys: list[str], events: dict, by_id: dict) -> dict[str, tuple[dict | None, list[str]]]:
     """同时读几个事件的原文并记下来：key → (读到的原文或 None, 试过的网址)。"""
     with cf.ThreadPoolExecutor(max_workers=6) as ex:
         got = {k: (r, tried) for k, r, tried in
                ex.map(lambda k: read_event(k, candidate_urls(events[k]["ids"], by_id), date), keys)}
+    backup = (load_json(CANDIDATES / f"{date}.json", {}) or {}).get("backup") or []
     for k in keys:
-        if got[k][0]:
-            record(got[k][0], date, k)
+        r, tried = got[k]
+        market = all((by_id.get(c) or {}).get("type") == "前瞻" for c in events[k]["ids"])
+        if (r is None or r["partial"]) and not market:  # 没读到，或者只有开头：试试别家报道的同一件事
+            for c in standins(events[k]["ids"], by_id, backup):
+                _, alt, more = read_event(k, [c["link"]], date)
+                tried += more
+                if alt and not alt["partial"]:
+                    r = dict(alt, standin=c["source"])
+                    break
+        if r:
+            record(r, date, k)
+        got[k] = (r, tried)
     return got
 
 

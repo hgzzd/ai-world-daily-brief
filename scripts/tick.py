@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""定时器：launchd 每 30 分钟叫它一次（开机、睡醒也会叫），由它判断现在该做什么。
+"""定时器：launchd 在每小时的 0 分和 30 分叫它一次，由它判断现在该做什么。
+电脑睡着时错过的，launchd 会在睡醒那一刻补叫一次；开机也会叫。
 
   python3 scripts/tick.py            看看该做什么，该做就做
   python3 scripts/tick.py --dry-run  只说该做什么，不做
@@ -25,6 +26,7 @@ COLLECT_EVERY = dt.timedelta(hours=3) - dt.timedelta(minutes=5)  # 减 5 分钟�
 DAILY_FROM, DAILY_UNTIL = dt.time(16, 0), dt.time(23, 30)  # 太晚不再开始，免得跑过零点，日期对不上
 WEEKLY_FROM = dt.time(15, 30)
 LOCK = DATA / "tick.lock"
+LAST_TICK = DATA / "tick_last.txt"
 
 
 def collect_due(t: dt.datetime) -> bool:
@@ -66,6 +68,14 @@ def main() -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0  # 上一轮还在跑
+        t = now()
+        try:
+            gap = (t - dt.datetime.fromisoformat(LAST_TICK.read_text().strip())).total_seconds() / 60
+        except (FileNotFoundError, ValueError):
+            gap = 0
+        LAST_TICK.write_text(t.isoformat(timespec="seconds"))
+        if gap > 40:
+            print(f"[{t:%m-%d %H:%M}] 上一轮在 {gap / 60:.1f} 小时前：中间电脑睡着、关机，或者上一轮跑得久", flush=True)
         bad = 0
         for name, cmd in todo:
             print(f"[{now():%m-%d %H:%M}] {name}", flush=True)
