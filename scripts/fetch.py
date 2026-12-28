@@ -4,6 +4,8 @@
 用法：
   python3 scripts/fetch.py             抓取上次运行以来（至少 26 小时、最多 72 小时）的新内容，
                                        写 data/candidates/<日期>.json 和 .md
+  python3 scripts/fetch.py --collect   白天定时收集：只抓 RSS 和 AIHOT，新条目追加到 data/pool/，不出候选清单。
+                                       很多订阅只保留最近十几个小时，一天只抓一次会漏；正式抓取时会合并这里的条目
   python3 scripts/fetch.py --check     只检查每个信源通不通，打印表格，不写候选清单
   python3 scripts/fetch.py --only a,b  只抓指定的信源 id（调试用）
 """
@@ -31,8 +33,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    BUCKETS, CANDIDATES, DATA, SEEN, SNAPSHOTS, SOURCE_HISTORY, SOURCE_STATUS, SOURCES, WEIGHTS,
-    X_WATCHLIST, load_json, now, save_json, set_run_status, today,
+    BUCKETS, CANDIDATES, COLLECT_STATUS, DATA, POOL, SEEN, SNAPSHOTS, SOURCE_HISTORY, SOURCE_STATUS,
+    SOURCES, WEIGHTS, X_WATCHLIST, append_jsonl, load_json, now, read_jsonl, save_json, set_run_status, today,
 )
 import prescreen  # noqa: E402
 
@@ -44,6 +46,8 @@ BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.3
 LAST_FETCH = DATA / "last_fetch.json"
 DEFAULT_MAX_ITEMS = 8
 SUMMARY_CHARS = 320
+COLLECT_KINDS = ("rss", "aihot")   # 白天收集哪几类：便宜、内容会滚走的
+POOL_KEEP_DAYS = 10                # 周报要回看上一周，多留几天
 TWEET_RE = re.compile(
     r"https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status(?:es)?/(\d{5,25})")
 POLY_SKIP_TAGS = {"sports", "nba", "nfl", "nhl", "mlb", "soccer", "tennis", "esports", "games",
@@ -364,8 +368,14 @@ def fetch_hf_papers(src: dict, cutoff: dt.datetime) -> list[dict]:
 
 def fetch_polymarket(src: dict, cutoff: dt.datetime) -> list[dict]:
     url = (src["url"] + "?active=true&closed=false&archived=false&order=volume24hr"
-           "&ascending=false&limit=100")
-    events = json.loads(get(url))
+           "&ascending=false&limit=25&offset=")
+    events, have = [], set()  # 一次取 100 个会超过 15 MB，分 4 页取；翻页时排名会变，按 slug 去重
+    for offset in range(0, 100, 25):
+        page = json.loads(get(url + str(offset)))
+        events += [ev for ev in page if ev.get("slug") not in have]
+        have |= {ev.get("slug") for ev in page}
+        if len(page) < 25:
+            break
     picked = []
     for ev in events:
         title = ev.get("title") or ""
@@ -554,7 +564,29 @@ def fetch_github_trending(src: dict, cutoff: dt.datetime) -> list[dict]:
     return out
 
 
-FETCHERS = {"rss": fetch_rss, "hn": fetch_hn, "hf_papers": fetch_hf_papers,
+def fetch_aihot(src: dict, cutoff: dt.datetime) -> list[dict]:
+    """AIHOT（aihot.news）的精选，只当线索：链接用原文地址；标题和摘要是模型写的中文，标 ai_text，不能当原话引用。
+    它常在原文发布几小时后才选出来，所以时间窗口按它发现的时间算（window_at），发布时间照实写。"""
+    out = []
+    for it in json.loads(get(src["url"])).get("items") or []:
+        links = it.get("links") or {}
+        link = links.get("original") or ""
+        if not link:
+            continue
+        pub, found = parse_date(it.get("publishedAt")), parse_date(it.get("discoveredAt"))
+        if pub and pub < cutoff - dt.timedelta(hours=48):
+            continue
+        out.append({
+            "title": it.get("title") or it.get("originalTitle") or "",
+            "link": link, "summary": it.get("summary") or "", "published": pub,
+            "window_at": max(pub, found) if pub and found else pub or found, "raw": link,
+            "source_name": f"{(it.get('source') or {}).get('name') or '来源未知'}（经 AIHOT）",
+            "extra": {"ai_text": True, "original_title": it.get("originalTitle") or "", "aihot_url": links.get("aihot") or ""},
+        })
+    return out
+
+
+FETCHERS = {"rss": fetch_rss, "aihot": fetch_aihot, "hn": fetch_hn, "hf_papers": fetch_hf_papers,
             "polymarket": fetch_polymarket, "page_diff": fetch_page_diff,
             "hf_models": fetch_hf_models, "github_trending": fetch_github_trending}
 
@@ -578,12 +610,18 @@ def load_watchlist() -> dict[str, dict]:
     return {a["handle"].lower(): a for a in cfg.get("accounts", []) if a.get("handle")}
 
 
+def tweet_id(link: str) -> str:
+    m = TWEET_RE.match(link or "")
+    return m.group(2) if m else ""
+
+
 def enrich_tweets(raw_texts: list[str], cutoff: dt.datetime, limit: int = 15,
-                  watch_cap: int = 40) -> tuple[list[dict], dict]:
+                  watch_cap: int = 40, keep: dict[str, str] | None = None) -> tuple[list[dict], dict]:
     """从信源正文里找推文链接，用 FxTwitter 补全。关注名单上的账号单独计数、全部保留；
-    其他账号最多补全 60 条，按互动量留前 limit 条。"""
+    其他账号最多补全 60 条，按互动量留前 limit 条。keep（推文编号 → 账号）是 AIHOT 选中的，也全部保留。"""
     watch = load_watchlist()
-    ids: dict[str, str] = {}
+    keep = keep or {}
+    ids: dict[str, str] = dict(keep)
     n_other = n_watch = 0
     for txt in raw_texts:
         for h, tid in TWEET_RE.findall(txt or ""):
@@ -635,12 +673,14 @@ def enrich_tweets(raw_texts: list[str], cutoff: dt.datetime, limit: int = 15,
             "extra": {"likes": likes, "retweets": rts, "replies": reps,
                       "followers": a.get("followers", 0), "watchlist": is_watch},
             "_eng": likes + 2 * rts + reps,
+            "_keep": is_watch or str(t.get("id") or "") in keep,
         })
     out.sort(key=lambda x: x["_eng"], reverse=True)
     watched = [x for x in out if x["extra"]["watchlist"]]
-    out = watched + [x for x in out if not x["extra"]["watchlist"]][:limit]
+    out = [x for x in out if x["_keep"]] + [x for x in out if not x["_keep"]][:limit]
     for x in out:
         x.pop("_eng", None)
+        x.pop("_keep", None)
     status["kept"] = len(out)
     status["watch_kept"] = len(watched)
     return out, status
@@ -668,8 +708,90 @@ def fmt_age(hours: float | None) -> str:
     return f"{hours / 24:.0f} 天前"
 
 
+def link_key(link: str) -> str:
+    """同一篇文章的不同写法（www、末尾斜杠、跟踪参数）算同一个链接；推文按编号。"""
+    if tweet_id(link):
+        return "x:" + tweet_id(link)
+    u = urllib.parse.urlparse(link or "")
+    q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if not re.match(r"(?i)utm_|ref$|source$|smid$|oc$", k)]
+    return (re.sub(r"^(www|m|mobile)\.", "", u.netloc.lower()) + u.path.rstrip("/")
+            + ("?" + urllib.parse.urlencode(q) if q else ""))
+
+
+def iso(d: dt.datetime | None) -> str | None:
+    return d.isoformat(timespec="seconds") if d else None
+
+
+def load_pool(since: dt.datetime) -> dict[str, list[dict]]:
+    """读 since 以来收集到的条目：信源 id → 条目（跟抓取函数返回的格式一样）。"""
+    out: dict[str, list[dict]] = {}
+    for f in sorted(POOL.glob("*.jsonl")):
+        if f.stem < (since - dt.timedelta(days=1)).date().isoformat():
+            continue
+        for row in read_jsonl(f):
+            e = dict(row, published=parse_date(row.get("published")), raw=" ".join(row.get("tweets") or []))
+            e["window_at"] = parse_date(row.get("window_at"))
+            out.setdefault(row["source_id"], []).append(e)
+    return out
+
+
+def collect(sources: list[dict]) -> None:
+    """白天的定时收集。只追加 data/pool/<日期>.jsonl，不动 seen.json、网页底稿和 last_fetch.json。"""
+    t_now = now()
+    cutoff = t_now - dt.timedelta(hours=72)
+    sources = [s for s in sources if s.get("kind", "rss") in COLLECT_KINDS]
+    have = {(sid, e["link"]) for sid, es in load_pool(t_now - dt.timedelta(days=POOL_KEEP_DAYS)).items() for e in es}
+    with cf.ThreadPoolExecutor(max_workers=12) as ex:
+        results = list(ex.map(lambda s: run_source(s, cutoff), sources))
+    n, failed = 0, []
+    path = POOL / f"{today()}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for src, entries, err in results:
+        if entries is None:
+            failed.append({"id": src["id"], "name": src["name"], "error": err})
+            continue
+        for e in entries:
+            pub = e.get("published")
+            if not e.get("link") or not e.get("title") or (src["id"], e["link"]) in have or (pub and pub < cutoff):
+                continue
+            have.add((src["id"], e["link"]))
+            row = {"source_id": src["id"], "collected_at": iso(t_now), "title": clean_text(e["title"], 200),
+                   "link": e["link"], "summary": clean_text(e.get("summary"), src.get("summary_chars", SUMMARY_CHARS)),
+                   "published": iso(pub), "window_at": iso(e.get("window_at")), "extra": e.get("extra") or {}}
+            if e.get("source_name"):
+                row["source_name"] = e["source_name"]
+            if src.get("extract_tweets"):
+                row["tweets"] = sorted({m.group(0) for m in TWEET_RE.finditer(e.get("raw") or "")})
+            append_jsonl(path, row)
+            n += 1
+    for f in POOL.glob("*.jsonl"):
+        if f.stem < (t_now - dt.timedelta(days=POOL_KEEP_DAYS)).date().isoformat():
+            f.unlink()
+    ok = len(sources) - len(failed)
+    save_json(COLLECT_STATUS, {"at": iso(t_now), "ok": ok > 0, "new": n, "sources_ok": ok,
+                               "sources_total": len(sources), "failed": failed})
+    print(f"收集完成：新增 {n} 条，{ok}/{len(sources)} 个信源能用。")
+    if not ok:
+        sys.exit(1)
+
+
+def merge_aihot(items: list[dict]) -> list[dict]:
+    """AIHOT 选中、我们自己也抓到的，只在自己那条上记一笔，不重复列。"""
+    own = {link_key(it["link"]): it for it in items if it["source_id"] != "aihot"}
+    out = []
+    for it in items:
+        mine = own.get(link_key(it["link"])) if it["source_id"] == "aihot" else None
+        if mine is None:
+            out.append(it)
+        else:
+            mine["extra"]["aihot_url"] = it["extra"].get("aihot_url") or ""
+            mine["title_only"] = False  # 有人专门挑出来的，给全文
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--collect", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--only", default="")
     ap.add_argument("--hours", type=float, default=0, help="手动指定时间窗口（小时）")
@@ -682,6 +804,8 @@ def main():
     if args.only:
         want = set(args.only.split(","))
         sources = [s for s in sources if s["id"] in want]
+    if args.collect:
+        return collect(sources)
 
     t_now = now()
     last = load_json(LAST_FETCH, {}) or {}
@@ -703,15 +827,19 @@ def main():
         for res in ex.map(lambda s: run_source(s, cutoff), sources):
             results.append(res)
 
-    items, tweet_raw = [], []
+    pool = {} if args.check else load_pool(cutoff)
+    items, tweet_raw, aihot_tweets = [], [], {}
     report = []
     for src, entries, err in results:
+        collected = pool.get(src["id"]) or []
         st = {"checked_at": t_now.isoformat(timespec="seconds"), "ok": entries is not None and not err,
               "error": err, "total": 0, "in_window": 0, "newest": None}
-        if entries is None:
+        if entries is None and not collected:
             status_all[src["id"]] = st
             report.append((src, st))
             continue
+        live = {e.get("link") for e in entries or []}
+        entries = (entries or []) + [e for e in collected if e["link"] not in live]  # 白天收集到、现在已经滚走的
         st["total"] = len(entries)
         dated = [e["published"] for e in entries if e.get("published")]
         if dated:
@@ -731,7 +859,8 @@ def main():
             pub = e.get("published")
             if pub and pub > t_now + dt.timedelta(hours=2):
                 pub = t_now
-            if pub and pub < cutoff:
+            ref = e.get("window_at") or pub
+            if ref and ref < cutoff:
                 continue
             first = seen.get(link)
             if src.get("kind") != "polymarket" and first and first < date:
@@ -740,14 +869,19 @@ def main():
         if src.get("kind") not in ("hn", "hf_papers", "polymarket", "github_trending") \
                 and not src.get("keep_order"):  # 这几类保持热度顺序
             kept.sort(key=lambda x: x[1] or t_now, reverse=True)
-        kept = kept[: src.get("max_items", DEFAULT_MAX_ITEMS)]
+        cap = src.get("max_items", DEFAULT_MAX_ITEMS)
+        if src.get("kind", "rss") != "rss":  # 热榜类按热度取前几名；RSS 超出的不扔，后面只列标题
+            kept = kept[:cap]
         st["in_window"] = len(kept)
         status_all[src["id"]] = st
         report.append((src, st))
         limit = src.get("summary_chars", SUMMARY_CHARS)
-        for e, pub in kept:
+        for i, (e, pub) in enumerate(kept):
+            if src["id"] == "aihot" and tweet_id(e["link"]):
+                aihot_tweets[tweet_id(e["link"])] = TWEET_RE.match(e["link"]).group(1)
             items.append({
-                "source_id": src["id"], "source": src["name"], "type": src["type"],
+                "title_only": i >= cap,
+                "source_id": src["id"], "source": e.get("source_name") or src["name"], "type": src["type"],
                 "lang": src["lang"], "bucket_hint": src.get("bucket", "auto"),
                 "title": clean_text(e["title"], 200), "link": e["link"],
                 "summary": clean_text(e.get("summary"), limit),
@@ -757,8 +891,8 @@ def main():
             })
 
     tweet_status = {"found": 0, "fetched": 0, "kept": 0, "error": ""}
-    if not args.check and tweet_raw:
-        tweets, tweet_status = enrich_tweets(tweet_raw, cutoff)
+    if not args.check and (tweet_raw or aihot_tweets):
+        tweets, tweet_status = enrich_tweets(tweet_raw, cutoff, keep=aihot_tweets)
         for t in tweets:
             if seen.get(t["link"], date) < date:
                 continue
@@ -798,13 +932,14 @@ def main():
             print(f"{mark} {src['id']:<22} 共{st['total']:>3} 窗口内{st['in_window']:>3} 最新:{newest:<10} {st['error']}")
         return
 
+    items = merge_aihot(items)
     # 预筛：归组、粗分、挑重点；再排序、编号
     pcfg = (load_json(WEIGHTS, {}) or {}).get("prescreen", {})
     pre = prescreen.annotate(items, pcfg.get("focus_max", prescreen.FOCUS_MAX))
     pre["cut"] = bool(pcfg.get("cut", False))
     order = list(BUCKETS) + ["auto"]
     items.sort(key=lambda x: (order.index(x["bucket_hint"]) if x["bucket_hint"] in order else 99,
-                              not x["must"], -x["score"]))
+                              x["title_only"], not x["must"], -x["score"]))
     for i, it in enumerate(items, 1):
         it["id"] = f"c{i:03d}"
         seen.setdefault(it["link"], date)
@@ -829,7 +964,7 @@ def main():
                                  "sources_total": len(report),
                                  "failed": [f"{s['name']}：{st['error'][:60]}" for s, st in report if not st["ok"]][:15]})
     zh = sum(1 for it in items if it["lang"] == "zh")
-    print(f"完成：{len(items)} 条候选（中文 {zh} 条，重点 {pre['focus']} 条，同一事件 {pre['clusters']} 组），"
+    print(f"完成：{len(items)} 条候选（其中只列标题 {pre['title_only']} 条；中文 {zh} 条，同一事件 {pre['clusters']} 组），"
           f"{ok_sources}/{len(report)} 个信源能用，窗口 {hours:.0f} 小时，推文 {tweet_status['kept']} 条"
           f"（关注名单 {tweet_status.get('watch_kept', 0)} 条）。")
     print(f"清单：{CANDIDATES / (date + '.md')}")
@@ -838,14 +973,16 @@ def main():
 def write_markdown(out: dict) -> None:
     items = out["items"]
     cut = (out.get("prescreen") or {}).get("cut")
-    focus = [it for it in items if it.get("focus")] if cut else items
-    rest = [it for it in items if not it.get("focus")] if cut else []
+    focus = [it for it in items if not it.get("title_only") and (it.get("focus") or not cut)]
+    full = {it["id"] for it in focus}
+    rest = [it for it in items if it["id"] not in full]
     lines = [f"# 候选清单 {out['date']}",
              f"时间窗口 {out['window_hours']} 小时；共 {len(items)} 条；"
              f"{out['sources_ok']}/{out['sources_total']} 个信源能用。",
-             (f"**重点候选 {len(focus)} 条，每条都要看**；其余 {len(rest)} 条只列标题，扫一遍，有重要的也可以选。"
-              if cut else f"**{len(items)} 条每条都要看。**"),
-             "标 ★ 的是必看：一手来源、关注名单、官方页面更新、多家报道的同一件事，排在每块前面。",
+             (f"**重点候选 {len(focus)} 条，每条都要看**；其余 {len(rest)} 条只列标题（高产信源里较早的条目），"
+              "**也要全部扫一遍**，重要的照样放进打分清单。" if rest else f"**{len(items)} 条每条都要看。**"),
+             "标 ★ 的是必看：一手来源、关注名单、官方页面更新、两家以上在报的同一件事，排在每块前面。",
+             "写着\"经 AIHOT\"的，标题和摘要是别的网站用模型写的中文，只当线索：可信度按原始来源打，不能当原话引用。",
              "格式：编号 | 多久前 | 信源 | 来源类型 | 语言 [| 同一事件编号]，下一行标题，再下一行摘要。",
              "同一事件编号（如 e3）是脚本按标题相似度归的组，多半讲同一件事；归错了就自己拆开。", ""]
     groups: dict[str, list[dict]] = {}
@@ -854,9 +991,9 @@ def write_markdown(out: dict) -> None:
             groups.setdefault(it["cluster"], []).append(it)
     if groups:
         lines += ["## 同一事件的多家报道（脚本归组）", ""]
-        for cid, g in sorted(groups.items(), key=lambda x: -len(x[1])):
-            lines.append(f"- {cid}：{len(g)} 条（{'、'.join(x['id'] for x in g)}）{g[0]['title'][:60]}")
-    lines += ["", "# 一、重点候选" if cut else "# 全部候选"]
+        for cid, g in sorted(groups.items(), key=lambda x: (-x[1][0]["cluster_size"], -len(x[1]))):
+            lines.append(f"- {cid}：{g[0]['cluster_size']} 家、{len(g)} 条（{'、'.join(x['id'] for x in g)}）{g[0]['title'][:60]}")
+    lines += ["", "# 一、重点候选" if rest else "# 全部候选"]
     cur = None
     for it in focus:
         b = it["bucket_hint"]
@@ -865,20 +1002,27 @@ def write_markdown(out: dict) -> None:
             name = f"{'AI' if BUCKETS[b][0] == 'ai' else '世界'} · {BUCKETS[b][1]}" if b in BUCKETS \
                 else "领域待判断（社媒、汇总、热帖）"
             lines += ["", f"## {name}（{b}）", ""]
-        tags = f" | 同一事件 {it['cluster']} · 共 {it['cluster_size']} 条" if it.get("cluster") else ""
+        tags = f" | 同一事件 {it['cluster']} · {it['cluster_size']} 家在报" if it.get("cluster") else ""
         if "news.google.com" in it["link"]:
             pub = (it.get("extra") or {}).get("publisher_url", "")
             tags += f" | 经 Google 新闻跳转{'，原文在 ' + pub if pub else ''}，读不到原文"
         star = "★ " if it.get("must") else ""
         lines.append(f"- {star}{it['id']} | {fmt_age(it['age_h'])} | {it['source']} | {it['type']} | {it['lang']}{tags}")
         lines.append(f"  {it['title']}")
+        ot = (it.get("extra") or {}).get("original_title")
+        if ot and ot != it["title"]:
+            lines.append(f"  原标题：{ot}")
         if it["summary"]:
             lines.append(f"  > {it['summary']}")
     if rest:
         lines += ["", "# 二、其余候选（只有标题）", ""]
-    for it in rest:
-        tag = f" | {it['cluster']}" if it.get("cluster") else ""
-        lines.append(f"- {it['id']} | {it['source']}{tag} | {it['title']}")
+    cur = None
+    for it in sorted(rest, key=lambda x: x["source_id"]):  # 按信源归在一起，信源名只写一次
+        if it["source"] != cur:
+            cur = it["source"]
+            lines += ["", f"## {cur}", ""]
+        tag = f"（{it['cluster']}）" if it.get("cluster") else ""
+        lines.append(f"- {it['id']} {prescreen.SUFFIX.sub('', it['title'])}{tag}")
     if out["failed_sources"]:
         lines += ["", "## 今天没抓到的信源", ""]
         lines += [f"- {f['name']}：{f['error']}" for f in out["failed_sources"]]

@@ -27,24 +27,27 @@
 
 | 时间（达拉斯） | 谁来跑 | 做什么 |
 |---|---|---|
+| 每 3 小时 | 本机定时器（launchd：`com.a1234.infobrief-tick`，运行 `scripts/tick.py`） | 收集 RSS 和 AIHOT 的新条目，不用模型 |
 | 每天 16:00（美国中部时间） | Claude 桌面 App 定时任务"每日简报"（Opus 5.5） | 抓取 → 打分挑选 → 读入选的原文 → 写卡片 → 生成网页数据 |
 | 每周一 15:30（美国中部时间） | Claude 桌面 App 定时任务"每周周报"（Opus 5.5） | 回顾上周 → 写趋势 → 按反馈调比例 |
 | 开机后一直 | 本机小服务（launchd：`com.a1234.infobrief`） | 显示网页、记反馈 |
 
-App 没开或电脑在睡眠时，定时任务等下次打开 App 再补跑。
+App 没开或电脑在睡眠时，定时任务等下次打开 App 再补跑。收集不靠 App：电脑醒着就跑，睡着时错过的，醒来 30 分钟内补。
+
+**为什么白天要收集**：很多订阅只保留最近十几个小时（Techmeme 约 12 小时，半岛 11 小时），一天只抓一次，早上的事到下午已经看不到了。
 
 ## 怎么挑选
 
-每天几百条候选，分 4 层筛：
+每天七八百条候选，分 4 层筛：
 
-1. **抓取去重**（`fetch.py`）：只要新链接，每个信源最多 8 条
-2. **预筛**（`prescreen.py`）：同一事件归组、标 ★ 必看、按粗分排序，一条不删
+1. **抓取去重**（`fetch.py`）：合并白天收集的条目，只要新链接。每个信源最新的 8 条给标题和摘要，再早的只列标题，一条不扔
+2. **预筛**（`prescreen.py`）：同一事件归组、数几家在报（一家发多篇只算一次）、标 ★ 必看、按粗分排序。只列标题的条目，两家以上在报就补上摘要、标 ★
 3. **模型打分**：模型读完全部候选，挑 35–50 个事件，每个打 7 项分（1–5）：突破、深度、质量、影响、持续、贴合（跟关注问题的关系），外加可信度。写进 `data/drafts/<日期>.scores.json`
 4. **脚本按公式选**（`pick.py`）：
    - 总分 = 按领域组加权（满分 5），再按你的反馈 ±0.25
    - 要闻：总分前 3，可信度 ≥3
    - 破圈：模型标的、你平时少看但全世界关注的大事，最多 2 条，没有就空着；灾难事故不算
-   - 快讯：按 AI 60% / 世界 40% 和各块比例分座位，每次补给缺额最大的块；总分低于 3.0 或可信度 1 的不选
+   - 快讯：按 AI 70% / 世界 30% 和各块比例分座位，每次补给缺额最大的块；总分低于 3.0 或可信度 1 的不选
 
 各领域组看重的项不同（单位 %，在 `config/weights.json` 的 `selection` 段改）：
 
@@ -68,6 +71,7 @@ App 没开或电脑在睡眠时，定时任务等下次打开 App 再补跑。
 - `data/drafts/<日期>.scores.json` 模型的打分清单；`<日期>.picked.json` 脚本选出的入选清单
 - `data/` 候选、草稿、成品、反馈、信源状态；`data/snapshots/` 是官方页面的底稿，网页比对用；`data/articles/` 是读过的原文（入选的每条都读，`fetch_article.py --picked`）
 - `data/assessments.json` 关注问题的当前判断和历史；`data/run_status.json` 今天抓取、生成各步成没成功（网页提醒用）
+- `data/pool/` 白天收集的条目，留 10 天；`data/collect_status.json` 最近一次收集的结果；`data/tick.log` 定时器日志
 - `data/source_history.jsonl` 每次抓取每个信源的结果（周报的信源健康用）；`data/validation/` 维基百科时事的缓存
 - `data/custom_reasons.json` 你自己写过的反馈原因
 - `data/marks.json` 网页上的已读和收藏
@@ -80,6 +84,7 @@ App 没开或电脑在睡眠时，定时任务等下次打开 App 再补跑。
 - **RSS**：大多数媒体和博客
 - **网页比对**（`page_diff`）：官方价格页、更新日志、监管机构首页这类没有订阅源的页面。每天和上次存的底稿比，有新增内容才出一条候选
 - **接口**：Hacker News、Hugging Face 论文和模型、Polymarket
+- **AIHOT 精选**：[aihot.news](https://aihot.news) 每天从几百个信源（含 X 和公众号）里挑出来的 AI 消息，个人使用免费。只当线索：链接指向原文，不算一家独立来源；它的标题和摘要是模型写的，不能当原话引用（`build_brief.py` 会拦）
 - **经 Google 新闻**：自己没有订阅源的网站（路透、美联社和多数中文站），用 Google 新闻按网站搜
 
 ## 怎么防止写错、漏报
@@ -102,6 +107,14 @@ App 没开或电脑在睡眠时，定时任务等下次打开 App 再补跑。
 
 ```bash
 python3 scripts/fetch.py --check                 # 检查每个信源通不通
+python3 scripts/tick.py --dry-run                # 看定时器现在该做什么
 python3 scripts/validate.py --week 2026-W51      # 单独看某一周的漏报检查和信源健康
 launchctl kickstart -k gui/$(id -u)/com.a1234.infobrief   # 重启网页服务
+```
+
+装定时器（只用装一次）：
+
+```bash
+cp launchd/com.a1234.infobrief-tick.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.a1234.infobrief-tick.plist
 ```

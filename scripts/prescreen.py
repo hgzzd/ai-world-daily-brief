@@ -1,6 +1,7 @@
 """候选预筛：把讲同一件事的候选按标题归成一组，标出必看条目，给每条打粗分。只用 Python 标准库。
 
-默认只排序、不裁剪：全部候选都给模型全文，必看的排在每块前面。
+默认只排序、不裁剪，必看的排在每块前面。高产信源（路透、美联社这类一天上百条的）超出每家上限的条目带
+title_only，只给模型看标题；其中两家以上在报的，这里升为全文并标必看。
 config/weights.json 里 prescreen.cut 设为 true 时才裁剪：粗分前 focus_max 条给全文，其余只给标题。
 2026-12-14 的实测：只留 150 条的话，模型实际选用的 58 条里有 29 条会被藏成只剩标题，所以默认不裁。
 每天 build_brief.py 会记下"选用的候选有多少在前 150 条里"（命中率），攒够数据再决定要不要开。
@@ -13,6 +14,7 @@ import re
 FOCUS_MAX = 150       # 重点候选上限（必看的条目超过时照样全留）
 PER_BUCKET_MIN = 6    # 每块至少留几条进重点，保证冷门块也有得挑
 TYPE_WEIGHT = {"一手": 1.0, "独立分析": 0.8, "精选": 0.7, "前瞻": 0.6, "社媒": 0.5}
+SIMILAR = 0.25        # 标题重合度到多少算同一件事。拿 10 天的打分清单当答案试过：0.4 判对 23 对，0.25 判对 67 对、判错 8 对
 STOP = set("""a an the of to in for on with and or is are was were be been by as at from into over after
 about than that this these those it its his her their our your we you they he she i new how why what when who
 will can could would should may might more most says said say report reports update updates launch launches
@@ -32,7 +34,7 @@ def title_tokens(title: str) -> set[str]:
 
 
 def cluster(items: list[dict]) -> list[list[int]]:
-    """标题相似（共享 ≥3 个词、重合度 ≥0.4）且来自不同信源的条目归成一组。返回 2 条以上的组。"""
+    """标题相似（共享 ≥3 个词、重合度 ≥SIMILAR）且来自不同信源的条目归成一组。返回 2 条以上的组。"""
     toks = [title_tokens(it["title"]) for it in items]
     parent = list(range(len(items)))
 
@@ -49,7 +51,7 @@ def cluster(items: list[dict]) -> list[list[int]]:
             if items[i]["source_id"] == items[j]["source_id"] or len(toks[j]) < 3:
                 continue
             inter = len(toks[i] & toks[j])
-            if inter >= 3 and inter / len(toks[i] | toks[j]) >= 0.4:
+            if inter >= 3 and inter / len(toks[i] | toks[j]) >= SIMILAR:
                 parent[find(i)] = find(j)
     groups: dict[int, list[int]] = {}
     for i in range(len(items)):
@@ -72,15 +74,25 @@ def must_read(it: dict) -> bool:
             or (it.get("cluster_size") or 1) >= 2)
 
 
+def outlets(group: list[dict]) -> int:
+    """几家在报：一家发多篇只算一次；AIHOT 是转载别人的，不算一家。"""
+    return len({it["source_id"] for it in group} - {"aihot"}) or 1
+
+
 def annotate(items: list[dict], focus_max: int = FOCUS_MAX) -> dict:
-    """给每条候选加 cluster、cluster_size、must（必看）、score、focus（粗分前 focus_max）。返回统计。"""
+    """给每条候选加 cluster、cluster_size（几家在报）、must（必看）、score、focus（粗分前 focus_max）。
+    只列标题的条目（title_only）有两家以上在报就升为全文。返回统计。"""
     for it in items:
         it["cluster"], it["cluster_size"] = None, 1
     for n, g in enumerate(cluster(items), 1):
+        size = outlets([items[i] for i in g])
         for i in g:
-            items[i]["cluster"], items[i]["cluster_size"] = f"e{n}", len(g)
+            items[i]["cluster"], items[i]["cluster_size"] = f"e{n}", size
+            if size >= 2:
+                items[i]["title_only"] = False
     for it in items:
         ex = it.get("extra") or {}
+        it.setdefault("title_only", False)
         s = TYPE_WEIGHT.get(it["type"], 0.6) + engagement(ex)
         s += 0.5 * min(it["cluster_size"] - 1, 3)
         if ex.get("watchlist"):
@@ -90,7 +102,7 @@ def annotate(items: list[dict], focus_max: int = FOCUS_MAX) -> dict:
         if it.get("age_h") is not None:
             s += 0.5 * max(0.0, 1 - it["age_h"] / 48)
         it["score"] = round(s, 3)
-        it["must"] = bool(must_read(it))
+        it["must"] = not it["title_only"] and bool(must_read(it))
         it["focus"] = False
     focus = {id(it) for it in items if it["must"]}
     by_bucket: dict[str, list[dict]] = {}
@@ -105,5 +117,6 @@ def annotate(items: list[dict], focus_max: int = FOCUS_MAX) -> dict:
         focus.add(id(it))
     for it in items:
         it["focus"] = id(it) in focus
-    return {"must": sum(it["must"] for it in items), "focus": sum(it["focus"] for it in items),
+    return {"title_only": sum(it["title_only"] for it in items),
+            "must": sum(it["must"] for it in items), "focus": sum(it["focus"] for it in items),
             "total": len(items), "clusters": len({it["cluster"] for it in items if it["cluster"]})}

@@ -84,7 +84,9 @@ def main():
         ns = norm(s)
         for cid in ids:
             c = by_id.get(cid)
-            if c and ns in norm(c["title"] + " " + c["summary"]):
+            ex = (c or {}).get("extra") or {}
+            # AIHOT 的标题和摘要是模型写的，不是原话，只认它带的原标题
+            if c and ns in norm(ex.get("original_title", "") if ex.get("ai_text") else c["title"] + " " + c["summary"]):
                 return c["source"]
         for url, t in read_texts:
             if ns in t:
@@ -117,7 +119,8 @@ def main():
                 continue
             seen_links.add(c["link"])
             out.append({"source_id": c["source_id"], "name": c["source"], "url": c["link"],
-                        "type": c["type"], "lang": c["lang"], "original_title": c["title"],
+                        "type": c["type"], "lang": c["lang"],
+                        "original_title": (c.get("extra") or {}).get("original_title") or c["title"],
                         "published": c.get("published")})
             disc = (c.get("extra") or {}).get("discussion")
             if disc and disc != c["link"]:
