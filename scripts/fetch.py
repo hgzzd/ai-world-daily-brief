@@ -551,6 +551,9 @@ def fetch_page_diff(src: dict, cutoff: dt.datetime) -> list[dict]:
     }]
 
 
+HF_VARIANT = re.compile(r"(?i)[-_.](fp8|fp4|bf16|nvfp4|int[48]|nf4|gguf|awq|gptq|mlx|onnx|[468]bit|quant)$")  # 同一个模型的压缩版
+
+
 def _hf_item(m: dict, pub) -> dict:
     mid = m.get("id") or m.get("modelId") or ""
     return {
@@ -569,8 +572,12 @@ def fetch_hf_models(src: dict, cutoff: dt.datetime) -> list[dict]:
     if src.get("authors"):
         out = []
         for a in src["authors"]:
-            url = f"{base}?author={urllib.parse.quote(a)}&sort=createdAt&direction=-1&limit=8"
-            out += [_hf_item(m, parse_date(m.get("createdAt"))) for m in json.loads(get(url))]
+            url = f"{base}?author={urllib.parse.quote(a)}&sort=createdAt&direction=-1&limit=20"
+            new = [_hf_item(m, parse_date(m.get("createdAt"))) for m in json.loads(get(url))
+                   if not HF_VARIANT.search(m.get("id") or "")]
+            # 有的机构一天传十几个：每家只留时间窗里点赞最多的 3 个，别把别家挤掉
+            new.sort(key=lambda e: (bool(e["published"] and e["published"] >= cutoff), e["extra"]["likes"]), reverse=True)
+            out += new[:3]
         return out
     return [_hf_item(m, now()) for m in json.loads(get(f"{base}?sort=trendingScore&direction=-1&limit=30"))]
 

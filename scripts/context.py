@@ -17,6 +17,7 @@ from common import (  # noqa: E402
     ASSESSMENTS, BRIEFS, BUCKETS, CANDIDATES, FEEDBACK, STYLE_REASONS, WEIGHTS, WEP, load_json, load_pirs,
     now, read_jsonl,
 )
+import click_weights  # noqa: E402
 
 WEEKDAYS = "一二三四五六日"
 
@@ -150,6 +151,7 @@ def weekly(week: str | None):
     votes = latest_votes(a.isoformat(), z.isoformat())
     out.append(f"共 {sum(r['vote'] == 'up' for r in votes)} 次多来点、{sum(r['vote'] == 'down' for r in votes)} 次少来点。")
     out += feedback_block(votes)
+    out += [""] + click_weights.report_lines(click_weights.plan(z.isoformat()), w["buckets"])
     out += ["", "## 本周每天的条目（引用时用 日期 + 编号）"]
     n = 0
     for p in sorted(BRIEFS.glob("*.json")):

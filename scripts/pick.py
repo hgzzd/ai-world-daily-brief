@@ -195,8 +195,10 @@ def pick(events: list[dict], w: dict, cfg: dict) -> dict:
         open_secs = [s for s in SECTIONS if avail[s] and n_sec[s] < sec_target[s]]
         if open_secs:
             sec = max(open_secs, key=lambda s: (sec_target[s] - n_sec[s], avail[s][0]["_total"]))
-        else:  # 某个板块已经没有过门槛的事件了，座位给另一个板块
-            sec = next(s for s in SECTIONS if avail[s])
+        else:  # 某个板块已经没有过门槛的事件了，座位给另一个板块（世界新闻默认不接：宁可少几条）
+            sec = next((s for s in SECTIONS if avail[s] and (s == "ai" or cfg.get("world_fill", True))), None)
+            if not sec:
+                break
             spilled[sec] += 1
         cands = avail[sec]
         need = {}
@@ -217,7 +219,9 @@ def pick(events: list[dict], w: dict, cfg: dict) -> dict:
         notes.append(f"{SEC_NAME[other]}板块过门槛的事件不够，{k} 个座位给了{SEC_NAME[s]}")
     got = len(heads) + len(wilds) + len(regular)
     if got < n_total:
-        notes.append(f"过门槛（总分 ≥{min_total}、可信度 ≥2）的事件不够，今天只有 {got} 条")
+        notes.append(f"过门槛（总分 ≥{min_total}、可信度 ≥2）的 AI 事件不够，今天只有 {got} 条；"
+                     f"世界新闻最多 {sec_target['world']} 条，不拿来凑数" if rest else
+                     f"过门槛（总分 ≥{min_total}、可信度 ≥2）的事件不够，今天只有 {got} 条")
     if len(heads) < 3:
         notes.append(f"够格当要闻（可信度 ≥{cfg.get('headline_min_credibility', 3)}、总分 ≥{min_total}）的事件只有 {len(heads)} 个")
     return {"headlines": heads, "wildcards": wilds, "regular": regular, "notes": notes,

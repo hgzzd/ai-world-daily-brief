@@ -137,7 +137,8 @@
       "type": "精选",
       "lang": "zh",
       "bucket": "ai_agents",
-      "enabled": true
+      "enabled": true,
+      "max_items": 4
     },
     {
       "id": "hn",
@@ -241,7 +242,8 @@
       "type": "精选",
       "lang": "en",
       "bucket": "ai_compute",
-      "enabled": true
+      "enabled": true,
+      "max_items": 4
     },
     {
       "id": "techcrunch-ai",
@@ -282,7 +284,7 @@
       "lang": "zh",
       "bucket": "ai_industry",
       "enabled": true,
-      "max_items": 6
+      "max_items": 4
     },
     {
       "id": "ai-safety-newsletter",
@@ -446,7 +448,8 @@
       "type": "独立分析",
       "lang": "en",
       "bucket": "w_geo",
-      "enabled": true
+      "enabled": true,
+      "max_items": 3
     },
     {
       "id": "bbc-zh",
@@ -546,7 +549,8 @@
       "type": "精选",
       "lang": "zh",
       "bucket": "w_econ",
-      "enabled": true
+      "enabled": true,
+      "max_items": 4
     },
     {
       "id": "quanta",
@@ -587,7 +591,8 @@
       "type": "精选",
       "lang": "en",
       "bucket": "w_science",
-      "enabled": true
+      "enabled": true,
+      "max_items": 4
     },
     {
       "id": "spacenews",
@@ -697,7 +702,8 @@
       "type": "精选",
       "lang": "en",
       "bucket": "w_ideas",
-      "enabled": true
+      "enabled": true,
+      "max_items": 4
     },
     {
       "id": "asterisk",
@@ -727,7 +733,8 @@
       "type": "精选",
       "lang": "en",
       "bucket": "w_ideas",
-      "enabled": true
+      "enabled": true,
+      "max_items": 3
     },
     {
       "id": "dezeen",
@@ -738,7 +745,7 @@
       "lang": "en",
       "bucket": "w_ideas",
       "enabled": true,
-      "max_items": 4
+      "max_items": 2
     },
     {
       "id": "polymarket",
@@ -752,9 +759,9 @@
       "max_items": 15
     },
     {
-      "id": "xai-news",
-      "name": "xAI 官方新闻",
-      "url": "https://x.ai/news",
+      "id": "grok-news",
+      "name": "Grok 官方新闻",
+      "url": "https://grok.com/news",
       "kind": "page_diff",
       "type": "一手",
       "lang": "en",
@@ -773,10 +780,10 @@
       "enabled": true
     },
     {
-      "id": "meta-ai-blog",
-      "name": "Meta AI 博客",
-      "url": "https://ai.meta.com/blog/",
-      "kind": "page_diff",
+      "id": "meta-newsroom-ai",
+      "name": "Meta 新闻站（AI）",
+      "url": "https://about.fb.com/news/tag/ai/feed/",
+      "kind": "rss",
       "type": "一手",
       "lang": "en",
       "bucket": "ai_models",
@@ -911,7 +918,7 @@
       "lang": "en",
       "bucket": "ai_agents",
       "enabled": true,
-      "max_items": 10
+      "max_items": 4
     },
     {
       "id": "martin-fowler",
@@ -986,7 +993,7 @@
       "lang": "zh",
       "bucket": "ai_compute",
       "enabled": true,
-      "max_items": 6,
+      "max_items": 3,
       "list_urls": [
         "https://www.laoyaoba.com/",
         "https://www.laoyaoba.com/jwnews"
@@ -1061,8 +1068,26 @@
         "zai-org",
         "MiniMaxAI",
         "ByteDance-Seed",
-        "OpenGVLab"
-      ]
+        "OpenGVLab",
+        "tencent",
+        "inclusionAI",
+        "stepfun-ai",
+        "XiaomiMiMo",
+        "baidu",
+        "meituan-longcat"
+      ],
+      "max_items": 15
+    },
+    {
+      "id": "kimi-blog",
+      "name": "Kimi 官方博客",
+      "url": "https://www.kimi.com/blog",
+      "kind": "page_diff",
+      "type": "一手",
+      "lang": "zh",
+      "bucket": "ai_china",
+      "enabled": true,
+      "summary_chars": 600
     },
     {
       "id": "chinai",
@@ -1104,7 +1129,7 @@
       "lang": "zh",
       "bucket": "w_geo",
       "enabled": true,
-      "max_items": 6
+      "max_items": 3
     },
     {
       "id": "zaobao",
@@ -1115,7 +1140,7 @@
       "lang": "zh",
       "bucket": "w_geo",
       "enabled": true,
-      "max_items": 6,
+      "max_items": 4,
       "list_urls": [
         "https://www.zaobao.com.sg/realtime/world",
         "https://www.zaobao.com.sg/realtime/china"
@@ -1174,7 +1199,8 @@
       "list_urls": [
         "https://www.thepaper.cn/list_25483",
         "https://www.thepaper.cn/channel_25952"
-      ]
+      ],
+      "max_items": 3
     },
     {
       "id": "douban-books",
