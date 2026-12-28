@@ -125,6 +125,8 @@ def _open(req: urllib.request.Request, timeout: int) -> bytes:
 
 
 def _http_get(url: str, ua: str, timeout: int) -> bytes:
+    # 网址里的汉字、空格要先转码（德国之声中文的链接就带汉字），已经转过的 % 不动
+    url = urllib.parse.quote(url, safe="%/:=&?~#+!$,;'@()*[]")
     req = urllib.request.Request(url, headers={
         "User-Agent": ua,
         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, "
