@@ -45,7 +45,7 @@
     "min_total": 3.0,
     "headline_min_credibility": 3,
     "feedback_step": 0.25,
-    "score_runs": 2,
+    "score_runs": 1,
     "solo_penalty": 0.2,
     "wildcard_max": 2,
     "wildcard_min_total": 3.5,

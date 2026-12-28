@@ -4,8 +4,8 @@
   python3 scripts/run_daily.py           接着今天的进度往下跑（跑完的步骤不重来）
   python3 scripts/run_daily.py --force   不管今天试过几次，再试一次
 
-步骤：抓取 → 打分（模型，同时独立打两遍、取平均）→ 挑选 → 读原文 → 写卡片（模型）→ 核对并生成网页。
-模型一共调用三次；脚本查出错误，才把错误退给模型改，每步最多改 2 次。
+步骤：抓取 → 打分（模型）→ 挑选 → 读原文 → 写卡片（模型）→ 核对并生成网页。
+模型一共调用两次；脚本查出错误，才把错误退给模型改，每步最多改 2 次。
 卡住时把原因写进 data/run_status.json（网页顶部会显示），并弹一条系统通知；下一次定时器会从卡住的那步接着跑。
 """
 from __future__ import annotations
@@ -170,9 +170,9 @@ def picked_ok(date: str) -> bool:
 
 
 def score_events(system: str, user: str, valid: set[str]) -> dict:
-    """独立打两遍分，同时跑，互相看不见。有一遍没成（多半是额度），就用成了的那一遍，不耽误出简报。
-    只打一遍：把 config/weights.json 里 selection.score_runs 改成 1。"""
-    runs = ((load_json(WEIGHTS, {}) or {}).get("selection") or {}).get("score_runs", 2)
+    """默认打一遍分。config/weights.json 里 selection.score_runs 改成 2，就同时独立打两遍、取平均；
+    有一遍没成（多半是额度），就用成了的那一遍，不耽误出简报。"""
+    runs = ((load_json(WEIGHTS, {}) or {}).get("selection") or {}).get("score_runs", 1)
 
     def once(n: int):
         try:
