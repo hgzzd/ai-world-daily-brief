@@ -35,11 +35,20 @@ function blufView(b) {
     el("ol", {}, b.bluf.map((x, i) => el("li", {}, el("span", { class: "n", "aria-hidden": "true", text: i + 1 }), el("span", { text: x })))),
     ch.length ? el("div", { class: "bluf-j" }, el("span", { class: "bluf-jl", text: "判断变化" }), ch) : null);
 }
+function loginNote(run) {  // 登录快到期时提前几天提醒
+  const e = run && run.daily && run.daily.login_expires;
+  if (!e) return null;
+  const days = Math.ceil((new Date(e) - Date.now()) / 864e5);
+  return days > 5 ? null : el("div", { class: "banner", role: "status" },
+    `Claude 命令行的登录${days > 0 ? `还有 ${days} 天到期` : "已经到期"}，到期后简报会停。在终端运行 claude setup-token，按 README 的“登录”一节存好。`);
+}
 function statusBanner(st) {
   if (!st || !st.today) return null;
   const run = st.run && st.run.date === st.today ? st.run : null;
   const t = iso => new Date(iso).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const login = loginNote(run);
   if (st.latest_brief === st.today) {
+    if (login) return login;
     const f = run && run.fetch;
     if (f && f.sources_total && f.sources_ok / f.sources_total < 0.9)
       return el("div", { class: "banner", role: "status" }, `今天有 ${f.sources_total - f.sources_ok} 个信源没抓到，`, el("a", { href: "#/sources" }, "去信源页看看"), "。");
@@ -48,7 +57,9 @@ function statusBanner(st) {
   const n = new Date(st.now);
   if (n.getHours() * 60 + n.getMinutes() < 16 * 60 + 30) return null;  // 还没到点
   let msg;
-  if (!run) msg = "今天下午 4 点的简报还没开始生成。多半是 Claude App 没开，或者电脑在睡眠；打开 App 后会自动补跑。";
+  const d = run && run.daily && !run.daily.ok ? run.daily : null;
+  if (!run || !(run.fetch || d)) msg = "今天下午 4 点的简报还没开始生成。多半是电脑刚才在睡眠；醒着的话，半小时内会自动开始。";
+  else if (d) msg = `今天的简报卡在“${d.step}”（${t(d.at)}）：${d.why}` + (d.kind === "gave_up" || d.kind === "auth" ? "" : "。半小时内会自动再试。");
   else if (run.brief && !run.brief.ok) msg = `今天的简报卡在最后一步（${t(run.brief.at)}）：${(run.brief.errors || [])[0] || "未知错误"}`;
   else if (run.select && !run.select.ok) msg = `今天的简报卡在挑选这一步（${t(run.select.at)}）：${(run.select.errors || [])[0] || "未知错误"}`;
   else if (run.fetch) msg = `今天 ${t(run.fetch.at)} 抓完了 ${run.fetch.items} 条候选，简报还没写完：可能还在写，也可能中途停了。`;

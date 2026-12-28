@@ -5,6 +5,8 @@
   python3 scripts/tick.py --dry-run  只说该做什么，不做
 
 - 收集：距上次收集满 3 小时（上次全部失败的，下一轮就重试）
+- 周报：周一 15:30 以后，上一周有日报、还没有周报。周一没跑成，这一周里哪天醒着就哪天补
+- 日报：16:00 到 23:30，今天还没有日报。中途卡住的，下一轮从卡住的那步接着跑
 同一时间只跑一份：上一轮还没跑完，这一轮直接退出。
 """
 from __future__ import annotations
@@ -16,9 +18,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import COLLECT_STATUS, DATA, ROOT, load_json, now  # noqa: E402
+from common import BRIEFS, COLLECT_STATUS, DATA, ROOT, WEEKLY, load_json, now  # noqa: E402
+from run_weekly import has_briefs, last_week  # noqa: E402
 
 COLLECT_EVERY = dt.timedelta(hours=3) - dt.timedelta(minutes=5)  # 减 5 分钟：免得差几秒就要再等半小时
+DAILY_FROM, DAILY_UNTIL = dt.time(16, 0), dt.time(23, 30)  # 太晚不再开始，免得跑过零点，日期对不上
+WEEKLY_FROM = dt.time(15, 30)
 LOCK = DATA / "tick.lock"
 
 
@@ -27,10 +32,25 @@ def collect_due(t: dt.datetime) -> bool:
     return not st.get("ok") or t - dt.datetime.fromisoformat(st["at"]) >= COLLECT_EVERY
 
 
+def daily_due(t: dt.datetime) -> bool:
+    return DAILY_FROM <= t.time() < DAILY_UNTIL and not (BRIEFS / f"{t.date()}.json").exists()
+
+
+def weekly_due(t: dt.datetime) -> bool:
+    if t.weekday() == 0 and t.time() < WEEKLY_FROM:
+        return False
+    week = last_week(t)
+    return not (WEEKLY / f"{week}.json").exists() and has_briefs(week)
+
+
 def jobs(t: dt.datetime) -> list[tuple[str, list[str]]]:
     """现在该做的事：(名字, 命令)，按顺序做。"""
     out = []
-    if collect_due(t):
+    if weekly_due(t):  # 先周报后日报：周报会调比例，当天的日报就能用上
+        out.append(("周报", ["scripts/run_weekly.py"]))
+    if daily_due(t):
+        out.append(("日报", ["scripts/run_daily.py"]))
+    elif collect_due(t):  # 跑日报时本来就会抓一遍，不用再收集
         out.append(("收集", ["scripts/fetch.py", "--collect"]))
     return out
 

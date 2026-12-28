@@ -151,6 +151,17 @@ def read_event(key: str, urls: list[str], date: str) -> tuple[str, dict | None, 
     return key, best, tried
 
 
+def read_events(date: str, keys: list[str], events: dict, by_id: dict) -> dict[str, tuple[dict | None, list[str]]]:
+    """同时读几个事件的原文并记下来：key → (读到的原文或 None, 试过的网址)。"""
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        got = {k: (r, tried) for k, r, tried in
+               ex.map(lambda k: read_event(k, candidate_urls(events[k]["ids"], by_id), date), keys)}
+    for k in keys:
+        if got[k][0]:
+            record(got[k][0], date, k)
+    return got
+
+
 def picked_mode(date: str, chars: int) -> None:
     picked = load_json(DRAFTS / f"{date}.picked.json")
     scores = load_json(DRAFTS / f"{date}.scores.json")
@@ -160,21 +171,18 @@ def picked_mode(date: str, chars: int) -> None:
     by_id = {c["id"]: c for c in cand["items"]}
     events = {e["key"]: e for e in scores["events"]}
     keys = picked["headlines"] + picked["ai"] + picked["world"]
-    jobs = {k: candidate_urls(events[k]["ids"], by_id) for k in keys}
-    with cf.ThreadPoolExecutor(max_workers=6) as ex:
-        results = {k: (r, tried) for k, r, tried in ex.map(lambda k: read_event(k, jobs[k], date), keys)}
+    results = read_events(date, keys, events, by_id)
     ok = 0
     for k in keys:
         r, tried = results[k]
         label = picked["events"][k]["label"]
         print(f"\n## {k} {label}")
-        if not jobs[k]:
+        if not r and not tried:
             print("没有可读的原文链接（只有推文、预测市场或跳转链接），用候选摘要写。")
             continue
         if not r:
             print("没读到原文，用候选摘要写。试过：" + "；".join(tried))
             continue
-        record(r, date, k)
         ok += not r["partial"]
         print(f"原文：{r['url']}（{note(r)}）")
         print(f"标题：{r['title']}")

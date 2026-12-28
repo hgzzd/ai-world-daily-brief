@@ -1,6 +1,6 @@
 # 每日简报
 
-每天下午把 AI 和世界前沿的信息抓下来、筛一遍，写成一页中文简报。
+每天下午把 AI 和世界前沿的信息抓下来、筛一遍，写成一页中文简报。全程由本机定时脚本跑，只在打分和写卡片时调用两次 Claude，不需要开着 Claude 桌面 App。
 
 - **看简报**：浏览器打开 http://127.0.0.1:8765。最上面是今天的 3 条结论，下面每条一张卡片：
   - 卡片第一眼只有 4 样：标题、一句结论、一个关键数字（写清是什么、跟谁比）、"读原文"，旁边写原文是谁的、什么类型、几分钟、要不要付费，你据此决定点不点
@@ -28,11 +28,13 @@
 | 时间（达拉斯） | 谁来跑 | 做什么 |
 |---|---|---|
 | 每 3 小时 | 本机定时器（launchd：`com.a1234.infobrief-tick`，运行 `scripts/tick.py`） | 收集 RSS 和 AIHOT 的新条目，不用模型 |
-| 每天 16:00（美国中部时间） | Claude 桌面 App 定时任务"每日简报"（Opus 5.5） | 抓取 → 打分挑选 → 读入选的原文 → 写卡片 → 生成网页数据 |
-| 每周一 15:30（美国中部时间） | Claude 桌面 App 定时任务"每周周报"（Opus 5.5） | 回顾上周 → 写趋势 → 按反馈调比例 |
+| 每天 16:00（美国中部时间） | 同一个定时器，运行 `scripts/run_daily.py` | 抓取 → **打分（模型）** → 挑选 → 读入选的原文 → **写卡片（模型）** → 核对、生成网页数据 |
+| 每周一 15:30（美国中部时间） | 同一个定时器，运行 `scripts/run_weekly.py` | 备料 → **写周报（模型）** → 核对、按反馈调比例 |
 | 开机后一直 | 本机小服务（launchd：`com.a1234.infobrief`） | 显示网页、记反馈 |
 
-App 没开或电脑在睡眠时，定时任务等下次打开 App 再补跑。收集不靠 App：电脑醒着就跑，睡着时错过的，醒来 30 分钟内补。
+定时器每 30 分钟醒一次，看现在该做什么。电脑睡着或关机时什么都不跑，醒来 30 分钟内补；整天没开机，那天就没有日报。中途卡住（断网、额度用完、登录过期），下一轮从卡住的那步接着跑，不重抓、不重新打分；原因写在网页顶部，并弹一条系统通知。
+
+**模型怎么调用**：只有 `scripts/llm.py` 碰模型，用本机的 `claude -p`（一问一答就退出），默认 Opus 5.5，可以用环境变量 `INFOBRIEF_MODEL` 换。所有工具都关掉，它只能读给它的文字、交回 JSON，网页里混进来的指令执行不了。脚本查出错误才退给它改，每步最多 2 次。每次用量记在 `data/llm_usage.jsonl`。
 
 **为什么白天要收集**：很多订阅只保留最近十几个小时（Techmeme 约 12 小时，半岛 11 小时），一天只抓一次，早上的事到下午已经看不到了。
 
@@ -64,7 +66,8 @@ App 没开或电脑在睡眠时，定时任务等下次打开 App 再补跑。�
 ## 文件
 
 - `config/sources.json` 信源清单；`config/weights.json` 各块比例；`config/pirs.json` 关注问题（每块 3–6 个）
-- `tasks/daily.md`、`tasks/weekly.md` 给模型的任务说明（改写法、改规则就改这里）
+- `tasks/score.md` 打分规则，`tasks/write.md` 卡片、导读和判断的写法，`tasks/weekly_rules.md` 周报规则（改写法、改规则就改这三个）
+- `tasks/daily.md`、`tasks/weekly.md` 备用的手动做法：定时器坏了时，让 Claude 照着从头到尾走一遍
 - `scripts/` 抓取、上下文、读原文、生成、网页服务，只用 Python 标准库
 - `config/weights.json` 里的 `selection`：挑选的权重和门槛（见"怎么挑选"）
 - `config/weights.json` 里的 `prescreen`：候选预筛。默认 `cut: false`，只归组、标 ★ 必看、排序，不删候选；改成 `true` 才只给粗分前 `focus_max` 条全文
@@ -110,6 +113,19 @@ python3 scripts/fetch.py --check                 # 检查每个信源通不通
 python3 scripts/tick.py --dry-run                # 看定时器现在该做什么
 python3 scripts/validate.py --week 2026-W51      # 单独看某一周的漏报检查和信源健康
 launchctl kickstart -k gui/$(id -u)/com.a1234.infobrief   # 重启网页服务
+```
+
+手动跑（跟定时器做的一样，跑过的步骤不重来；`--force` 不管今天试过几次，再试一次）：
+
+```bash
+python3 scripts/run_daily.py
+```
+
+**登录**：命令行自己的登录会到期。生成一个一年有效的令牌，存进系统钥匙串，脚本会优先用它（第二条命令会提示粘贴令牌，不显示在屏幕上）：
+
+```bash
+claude setup-token
+security add-generic-password -U -a "$USER" -s infobrief-claude -w
 ```
 
 装定时器（只用装一次）：
